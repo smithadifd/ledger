@@ -405,6 +405,15 @@ repeating an overridden add without the flag is refused. The scan is a
 tripwire for these common shapes, not a secret detector: a credential in any
 other shape passes it.
 
+One test placeholder is not reported: `sk-` followed by twenty `a`, and only
+as a whole token, with the byte before it and the byte after it each absent or
+not an ASCII letter, digit, hyphen or underscore. Every other match is still
+reported, one later in the same bytes included, so bytes that pass the scan
+can hold the placeholder. The list is fixed in the code: no flag, environment
+variable or file adds to it. `export` and `restore` use the same scan. A
+ledger without this allowance refuses to export or restore a database that
+holds the placeholder unmarked.
+
 **`doc show ITEM [--id N] [--content]`** List the item's documents, oldest
 first: event id, role, size, the start of the sha256, the storage (`inline`,
 or `path` followed by the stored path, escaped as a text column), the title,
@@ -1137,6 +1146,7 @@ move, and `--commit` does not run. A value the scan cannot read (text that
 is not UTF-8) is refused the same way. Only a document attached with
 `--allow-credential-shapes` (marked `credential_override: true`) is
 exported with a shape in it; the marker on any other event changes nothing.
+The test placeholder `doc add` does not report is not a hit here either.
 The ledger never removes an event, so an event refused here keeps refusing
 every later export. A by-path document's event file carries its stored
 path, sha256 and size and no bytes, so export never opens a document file;
