@@ -29,10 +29,22 @@ Every shape but ``private-key`` is a token shape: it matches only at the
 start of the bytes or after a byte that is not an ASCII letter, digit or
 underscore, so a word such as ``risk-`` or ``task-`` followed by letters is
 not read as the start of an ``sk-`` key.
+
+One kind of match is not reported: a placeholder listed in ``PLACEHOLDERS``,
+a known test value that is not a credential. The one entry is ``sk-``
+followed by twenty ``a``. A match is excused only when its shape is a token
+shape, its bytes are exactly a listed entry, and the byte before it and the
+byte after it are each absent or not an ASCII letter, digit, hyphen or
+underscore; later matches of the same shape are still looked at. The list is
+a constant in this module, and nothing outside it adds an entry. So an empty
+result no longer means that no pattern matched: text that passes the scan,
+such as a kind or item id that an export refusal prints, can show the
+placeholder.
 """
 from __future__ import annotations
 
 import re
+import string
 from dataclasses import dataclass
 
 # A token shape starts at the beginning of the bytes or after a byte that is
@@ -56,23 +68,81 @@ SHAPES: tuple[tuple[str, re.Pattern[bytes]], ...] = (
 )
 SHAPE_NAMES = tuple(name for name, _pattern in SHAPES)
 
+# Tokens that match a token shape and are known not to be credentials, excused
+# by their exact bytes (``admits`` states what may be listed). Written in
+# pieces, so this file holds no complete token.
+PLACEHOLDERS: frozenset[bytes] = frozenset({b"s" + b"k-" + b"a" * 20})
+
+# The bytes a token runs on through. A listed placeholder with one of these
+# directly before or after it is part of a longer run, and is reported.
+_RUN_BYTES = frozenset((string.ascii_letters + string.digits + "_-").encode("ascii"))
+
+# The literal prefix of each token shape, for ``admits``: a compiled pattern
+# does not give it up. ``private-key`` is not a token shape and has none.
+_PREFIXES: dict[str, tuple[bytes, ...]] = {
+    "github-token": (b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_", b"github_pat_"),
+    "aws-access-key": (b"AKIA", b"ASIA"),
+    "openai-key": (b"sk-",),
+    "slack-token": (b"xoxa-", b"xoxb-", b"xoxp-", b"xoxr-", b"xoxs-"),
+}
+
+
+def admits(entry: bytes) -> bool:
+    """Whether ``entry`` may be listed in ``PLACEHOLDERS``. All must hold:
+    every byte is an ASCII letter, digit, hyphen or underscore; exactly one
+    pattern in ``SHAPES`` matches the whole of it, and that shape is not
+    ``private-key``; and the bytes after the shape's prefix are one byte
+    repeated. The tests hold every entry to this; nothing checks it at
+    import."""
+    if not _RUN_BYTES.issuperset(entry):
+        return False
+    matched = [name for name, pattern in SHAPES if pattern.fullmatch(entry)]
+    if len(matched) != 1:
+        return False
+    if "private-key" in matched:
+        return False
+    # No prefix starts another, so the one that starts ``entry`` is the
+    # matched shape's.
+    return any(
+        len(set(entry[len(prefix):])) == 1
+        for prefixes in _PREFIXES.values()
+        for prefix in prefixes
+        if entry.startswith(prefix)
+    )
+
 
 @dataclass(frozen=True)
 class Hit:
-    """One shape found: its name and the byte offset of its first match."""
+    """One shape found: its name and the byte offset of its first match that
+    is not an excused placeholder."""
 
     shape: str
     offset: int
 
 
+def _excused(shape: str, data: bytes, match: re.Match[bytes]) -> bool:
+    """Whether ``match`` is not reported: a token shape's match whose bytes
+    are a listed placeholder, with no run byte directly before or after it.
+    It reads those two neighbours only, however long the run around it."""
+    if shape == "private-key" or match.group() not in PLACEHOLDERS:
+        return False
+    start, end = match.span()
+    # The start of the bytes is tested first: ``data[-1]`` is the last byte.
+    if start != 0 and data[start - 1] in _RUN_BYTES:
+        return False
+    return end == len(data) or data[end] not in _RUN_BYTES
+
+
 def scan(data: bytes) -> tuple[Hit, ...]:
     """Every listed shape found in ``data``, each once, at the offset of its
-    first match, ordered by offset. Empty when none is found."""
+    first match that is not an excused placeholder, ordered by offset. Empty
+    when there is no match, or every match is excused."""
     hits = []
     for name, pattern in SHAPES:
-        match = pattern.search(data)
-        if match is not None:
-            hits.append(Hit(name, match.start()))
+        for match in pattern.finditer(data):
+            if not _excused(name, data, match):
+                hits.append(Hit(name, match.start()))
+                break
     return tuple(sorted(hits, key=lambda hit: (hit.offset, hit.shape)))
 
 

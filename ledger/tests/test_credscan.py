@@ -5,6 +5,9 @@ shape appears in this file's source. Every sample is synthetic.
 """
 from __future__ import annotations
 
+import inspect
+import re
+
 import pytest
 
 from ledger import credscan
@@ -17,6 +20,10 @@ SAMPLES: dict[str, bytes] = {
     "openai-key": b"s" + b"k-" + b"proj_Abc-123_" + b"x" * 10,
     "slack-token": b"xo" + b"xb-" + b"1234567890-abcdef",
 }
+
+# The listed placeholder, assembled here independently of the scanner's list,
+# so a change to the list is seen.
+PLACEHOLDER = b"s" + b"k-" + b"a" * 20
 
 # Bytes that look close to a shape and must not match it.
 NEAR_MISSES: dict[str, bytes] = {
@@ -151,3 +158,145 @@ def test_describe_names_shapes_and_offsets_and_never_the_bytes():
 def test_clean_bytes_have_no_hit():
     assert credscan.scan(b"") == ()
     assert credscan.scan(b"# Brief\n\nTask-1: a risk-free plan, sk- alone.\n") == ()
+
+
+# ---- the listed placeholder ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        PLACEHOLDER,
+        b"E       assert b'" + PLACEHOLDER + b"' == b''",
+        b"key |" + PLACEHOLDER + b'" end',
+        b"\x00" + PLACEHOLDER + b"\xff",
+        b"\xff" + PLACEHOLDER + b"\x00",
+        "é".encode() + PLACEHOLDER + "é".encode(),
+    ],
+    ids=[
+        "alone",
+        "quoted-in-a-runner-line",
+        "pipe-before-quote-after",
+        "nul-before-0xff-after",
+        "0xff-before-nul-after",
+        "between-multibyte-characters",
+    ],
+)
+def test_the_listed_placeholder_standing_alone_is_not_found(data):
+    hits = credscan.scan(data)
+    assert hits == ()
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [PLACEHOLDER + b" ", PLACEHOLDER + b"\n" + PLACEHOLDER + b"\n"],
+    ids=["after-one", "after-two"],
+)
+def test_a_match_after_an_excused_placeholder_is_still_found(lead):
+    hits = credscan.scan(lead + SAMPLES["openai-key"])
+    offset = len(lead)
+    assert hits == (credscan.Hit("openai-key", offset),)
+
+
+def test_hits_after_an_excused_placeholder_are_ordered_by_offset():
+    lead = PLACEHOLDER + b" "
+    data = lead + SAMPLES["slack-token"] + b" " + SAMPLES["openai-key"]
+    hits = credscan.scan(data)
+    expected = (
+        credscan.Hit("slack-token", len(lead)),
+        credscan.Hit("openai-key", data.index(SAMPLES["openai-key"])),
+    )
+    assert hits == expected
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [b"a", b"7", b"_", b"-x", b"-"],
+    ids=["letter", "digit", "underscore", "hyphen-and-letter", "lone-hyphen"],
+)
+def test_the_placeholder_followed_by_a_run_byte_is_found(tail):
+    hits = credscan.scan(PLACEHOLDER + tail)
+    assert hits == (credscan.Hit("openai-key", 0),)
+
+
+def test_the_placeholder_after_a_word_and_a_hyphen_is_found():
+    lead = b"task-"
+    hits = credscan.scan(lead + PLACEHOLDER)
+    assert hits == (credscan.Hit("openai-key", len(lead)),)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"A" * 20, b"b" * 20, b"a" * 19 + b"b"],
+    ids=["upper-case", "another-letter", "last-byte-differs"],
+)
+def test_a_token_that_is_not_byte_equal_to_the_listed_one_is_found(body):
+    hits = credscan.scan(b"s" + b"k-" + body)
+    assert hits == (credscan.Hit("openai-key", 0),)
+
+
+def test_another_shape_with_a_repeated_byte_body_is_found():
+    hits = credscan.scan(b"gh" + b"p_" + b"a" * 36)
+    assert hits == (credscan.Hit("github-token", 0),)
+
+
+def test_every_listed_placeholder_is_admitted_and_the_list_is_the_one_entry():
+    verdicts = [credscan.admits(entry) for entry in credscan.PLACEHOLDERS]
+    assert verdicts == [True]
+    is_the_one_entry = credscan.PLACEHOLDERS == frozenset({PLACEHOLDER})
+    assert is_the_one_entry
+
+
+def test_no_shape_matches_inside_a_listed_placeholder():
+    inner = [
+        name
+        for entry in credscan.PLACEHOLDERS
+        for name, pattern in credscan.SHAPES
+        if pattern.search(entry, 1)
+    ]
+    assert inner == []
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        b"s" + b"k-" + b"a" * 10 + b"b" * 10,
+        b"s" + b"k-" + b"a" * 19,
+        SAMPLES["private-key"],
+    ],
+    ids=["mixed-body", "matches-no-shape", "private-key-header"],
+)
+def test_an_entry_the_rules_do_not_allow_is_not_admitted(entry):
+    admitted = credscan.admits(entry)
+    assert admitted is False
+
+
+def test_an_entry_with_a_byte_outside_the_token_run_is_not_admitted(monkeypatch):
+    # No token shape matches such a byte today, so a stand-in pattern does:
+    # only the token-run rule is left to refuse the entry.
+    dotted = b"s" + b"k-" + b"." * 20
+    stand_in = (("openai-key", re.compile(re.escape(dotted))),)
+    monkeypatch.setattr(credscan, "SHAPES", stand_in)
+    admitted = credscan.admits(dotted)
+    assert admitted is False
+
+
+def test_an_entry_of_the_private_key_shape_is_not_admitted(monkeypatch):
+    # A real header also holds spaces, which the token-run rule refuses; a
+    # stand-in pattern under the same name leaves only this rule.
+    stand_in = (("private-key", re.compile(re.escape(PLACEHOLDER))),)
+    monkeypatch.setattr(credscan, "SHAPES", stand_in)
+    admitted = credscan.admits(PLACEHOLDER)
+    assert admitted is False
+
+
+def test_a_listed_private_key_header_is_still_found(monkeypatch):
+    header = SAMPLES["private-key"]
+    monkeypatch.setattr(credscan, "PLACEHOLDERS", credscan.PLACEHOLDERS | {header})
+    hits = credscan.scan(header)
+    assert hits == (credscan.Hit("private-key", 0),)
+
+
+def test_scan_takes_the_bytes_and_nothing_else():
+    parameters = list(inspect.signature(credscan.scan).parameters)
+    assert parameters == ["data"]
