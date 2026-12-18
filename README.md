@@ -316,10 +316,19 @@ ledger --version
 ledger doctor
 ```
 
+With the virtual environment, reach its command by its full path instead:
+
+```sh
+~/ledger-venv/.venv/bin/ledger --version
+~/ledger-venv/.venv/bin/ledger doctor
+```
+
 `ledger --version` prints the installed version. `ledger doctor` reads the
 database that `--db` or `LEDGER_DB` names and exits 0 when it opens. Your
-database is not touched by the upgrade itself; the next write applies any
-migration it lacks ([docs/migrations.md](docs/migrations.md)).
+database is not touched by the upgrade itself; opening it afterwards applies
+any migration it lacks ([docs/migrations.md](docs/migrations.md)), on a read
+such as `ledger verify` as well as on a write. `ledger doctor` does not apply
+migrations.
 
 Moving across many releases at once, from 0.1.8 or older? Read
 [docs/upgrading.md](docs/upgrading.md) first: it lists the four changes
@@ -342,18 +351,28 @@ cd ~/ledger-venv
 .venv/bin/python -m pip install git+https://github.com/smithadifd/ledger@vX.Y.Z
 ```
 
-Then check it with `ledger --version` and `ledger doctor`, as after an upgrade.
+Then check it with `ledger --version`, `ledger doctor` and `ledger verify`.
+With the virtual environment, run each `ledger` command in this section as
+`~/ledger-venv/.venv/bin/ledger`.
 
-Whether the older release can open your database depends on its schema. The
-first write after an upgrade applies the new release's migrations, and a ledger
-refuses, on every path, a database written by a newer schema than its own
-(`database was written by a newer schema`). So a rollback to a release with the
-same schema keeps working on the same database, and a rollback across a
-migration is refused. `ledger doctor` prints the `schema_version` the database
-is at: note it before an upgrade and compare it after the first write. If you
-may want to go back across a migration, take a `ledger backup --to FILE`
-before you upgrade: the older release can open that copy, but it holds none of
-the events written after it.
+Whether the older release can work with your database depends first on its
+schema. Opening the database with a newer release applies that release's
+migrations, on a read such as `ledger verify` or `ledger card` as well as on a
+write (`ledger doctor` does not apply them). A ledger refuses, on every path, a
+database written by a newer schema than its own (`database was written by a
+newer schema`). So a rollback across a migration is refused.
+
+The same schema does not guarantee that a rollback works: a newer release can
+write event kinds or payloads that an older one does not know. For example,
+v0.5.0 has the same migrations as v0.7.0, but its `ledger verify` refuses a
+database that holds a `review.receipt` event ([CHANGELOG.md](CHANGELOG.md),
+0.6.0). `ledger doctor` does not check the events, so run `ledger verify` too.
+
+`ledger doctor` prints the `schema_version` the database is at: note it before
+an upgrade and compare it after your first `ledger verify` or write with the new
+release. If you may want to go back, take a `ledger backup --to FILE` before you
+upgrade: the older release can open that copy, but it holds none of the events
+written after it.
 
 ## Uninstall
 
@@ -386,8 +405,8 @@ touches your database.
    else you run lives there.
 
    With the virtual environment instead, delete its folder (`~/ledger-venv`
-   in the example above), and take that folder's `bin` off your `PATH` if you
-   put it there. Nothing else was installed.
+   in the example above), and take `~/ledger-venv/.venv/bin` off your `PATH`
+   if you put it there. Nothing else was installed.
 
 The database folder, `~/.local/share/ledger`, is data and not part of the
 install: the steps above leave it, and it stays until you delete it yourself.
