@@ -11,6 +11,7 @@ from ledger.verbs import (
     Context,
     Result,
     Verb,
+    add_spec_filter_arguments,
     format_items,
     item_dict,
     lease_rows,
@@ -22,6 +23,7 @@ from ledger.verbs import (
 
 def add_arguments(parser) -> None:
     parser.epilog = EMPTY_RESULT_HELP
+    add_spec_filter_arguments(parser)
     parser.add_argument(
         "--limit",
         type=int,
@@ -35,7 +37,7 @@ def run(args, ctx: Context) -> Result:
     try:
         moment = lease.now()
         with _read_snapshot(lg):
-            rows = lg.ready()
+            rows = lg.ready(has_spec=args.has_spec)
             leases = lease_rows(lg)
             specs = spec_by_item(lg.events(kind="item.spec"))
         # An expired claim is ready and reads open (lease.read_status).

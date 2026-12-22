@@ -756,6 +756,14 @@ class UnsettledClaimError(SharedDatabaseError):
         self.data_version = data_version
 
 
+# The WHERE clause for each ``has_spec`` value of the item reads below.
+_SPEC_FILTER = {
+    None: "",
+    True: " WHERE spec_version IS NOT NULL",
+    False: " WHERE spec_version IS NULL",
+}
+
+
 class Ledger:
     """Open database handle: append, query views, verify the hash chain."""
 
@@ -1546,17 +1554,19 @@ class Ledger:
     def items(self) -> list[dict[str, Any]]:
         return [dict(row) for row in self._conn.execute("SELECT * FROM v_items")]
 
-    def items_with_revision(self) -> list[dict[str, Any]]:
+    def items_with_revision(self, *, has_spec: bool | None = None) -> list[dict[str, Any]]:
         """Like ``items()``, plus ``revision``: the id of each item's newest event.
 
         One statement, so the projection and the revision come from the same
-        snapshot; two reads could straddle a concurrent append.
+        snapshot; two reads could straddle a concurrent append. ``has_spec``
+        keeps the items with a spec (``True``) or without one (``False``).
         """
         return [
             dict(row)
             for row in self._conn.execute(
                 "SELECT v.*, (SELECT MAX(e.id) FROM events e "
                 "WHERE e.item_id = v.item_id) AS revision FROM v_items v"
+                + _SPEC_FILTER[has_spec]
             )
         ]
 
@@ -1590,8 +1600,12 @@ class Ledger:
         """Decision records with their current standing (see ``decisions``)."""
         return decision_records(self._conn, item_id=item_id, tag=tag)
 
-    def ready(self) -> list[dict[str, Any]]:
-        return [dict(row) for row in self._conn.execute("SELECT * FROM v_ready")]
+    def ready(self, *, has_spec: bool | None = None) -> list[dict[str, Any]]:
+        """The ``v_ready`` rows, narrowed by ``has_spec`` as in ``items_with_revision``."""
+        return [
+            dict(row)
+            for row in self._conn.execute("SELECT * FROM v_ready" + _SPEC_FILTER[has_spec])
+        ]
 
     def blocked(self) -> list[dict[str, Any]]:
         return [dict(row) for row in self._conn.execute("SELECT * FROM v_blocked")]
