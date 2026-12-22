@@ -78,12 +78,16 @@ PLACEHOLDERS: frozenset[bytes] = frozenset({b"s" + b"k-" + b"a" * 20})
 _RUN_BYTES = frozenset((string.ascii_letters + string.digits + "_-").encode("ascii"))
 
 # The literal prefix of each token shape, for ``admits``: a compiled pattern
-# does not give it up. ``private-key`` is not a token shape and has none.
+# does not give it up. ``private-key`` is not a token shape and has none. The
+# Slack prefixes are written in pieces, as ``PLACEHOLDERS`` is, so a secret
+# scan that matches a bare Slack prefix does not read this table as a token.
 _PREFIXES: dict[str, tuple[bytes, ...]] = {
     "github-token": (b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_", b"github_pat_"),
     "aws-access-key": (b"AKIA", b"ASIA"),
     "openai-key": (b"sk-",),
-    "slack-token": (b"xoxa-", b"xoxb-", b"xoxp-", b"xoxr-", b"xoxs-"),
+    "slack-token": (
+        b"xo" + b"xa-", b"xo" + b"xb-", b"xo" + b"xp-", b"xo" + b"xr-", b"xo" + b"xs-",
+    ),
 }
 
 

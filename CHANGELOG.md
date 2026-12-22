@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The credential scan's prefix table holds no whole Slack token prefix.** `ledger/credscan.py` now writes the five Slack prefixes in the table `admits` reads in pieces, the way it already wrote its one placeholder, so a secret scan of a vendored copy that matches a bare Slack prefix does not flag the table as a token. The prefixes, the shapes found and what `admits` allows are unchanged.
+
 ## 0.8.0 — 2026-12-22
 
 A dead session hand-off can be recovered with a new verb, `reclaim-handoff`, which writes a new reserved event kind, `loop.reclaimed`. `claim` checks the revision, item state and holder names before writing, `doctor` points a stale session hand-off at the recovery, `query` and `ready` show and filter on each item's spec version, a read about one item reads only that item, the credential scan no longer reports one known test placeholder, and help states three things it left out. No schema migration.
