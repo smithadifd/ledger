@@ -68,7 +68,7 @@ def _program_name() -> str:
         started = Path(sys.argv[0])
         if started.name == "__main__.py":
             if started.parent.name == "ledger":
-                return "python3 -m ledger"
+                return f"{quote_command_arg(os.path.abspath(sys.executable))} -m ledger"
             return "ledger"
         return quote_command_arg(started.name or "ledger")
     except (OSError, TypeError, ValueError):
