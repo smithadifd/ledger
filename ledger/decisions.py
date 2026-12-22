@@ -17,13 +17,15 @@ library, ``ledger append``, batch appends) meets the same rules:
   decision is tagged with as a ticket. The tag is the declared link that lets
   a decision span tickets; an event on any other item is refused.
 * one source with no item is accepted, for a settled ``decision.recorded``
-  only: the harness's own capture of the person's words (an
-  ``utterance.captured`` on a capture channel, which only the capture writer
+  only: the harness's own capture of the person's typed prompt (an
+  ``utterance.captured`` on ``hook:prompt``, which only the capture writer
   can write), whose body was stored, holding the record's ``verbatim`` as an
   exact substring. So the record cites the person's words where the harness
-  stored them, and nobody appends a copy. ``decision.standing`` has no field
-  for the words and cites an election instead. Every other source with no
-  item is refused.
+  stored them, and nobody appends a copy. A picker capture (``hook:picker``)
+  is refused: its text holds the question the agent displayed as well as the
+  choice, so words in it need not be the person's; a picker choice is
+  recorded as an election. ``decision.standing`` has no field for the words
+  and cites an election instead. Every other source with no item is refused.
 * superseded needs ``superseded_by``, the decision that replaces it, and is
   final: a superseded decision takes no further standing.
 * a role's position is recorded with ``relayed_by``, the person who relayed
@@ -38,7 +40,7 @@ import json
 import sqlite3
 from typing import Any, Mapping
 
-from .schema import CAPTURE_CHANNELS, LOOP_RECLAIM_DECLARATION, ValidationError
+from .schema import LOOP_RECLAIM_DECLARATION, PROMPT_CHANNEL, ValidationError
 
 # Kinds that can settle a decision. loop.done counts only for a merge, and
 # never one whose outcome is seat-lost (a lost seat, not a merge).
@@ -79,19 +81,20 @@ def is_settling(row: Mapping[str, Any]) -> bool:
 
 
 def _capture_holds(row: Mapping[str, Any], verbatim: Any) -> bool:
-    """True only when ``row`` is a harness capture with no item that holds
-    ``verbatim`` word for word.
+    """True only when ``row`` is a harness capture of the person's typed
+    prompt, with no item, that holds ``verbatim`` word for word.
 
-    The form is exact: an ``utterance.captured`` with no item, on one of the
-    capture channels (the store lets only the capture writer write them), its
-    body stored (no ``omitted_bytes`` or ``omitted_sha256``: a pointer's text
+    The form is exact: an ``utterance.captured`` with no item, on
+    ``hook:prompt`` (the store lets only the capture writer write it; a
+    ``hook:picker`` capture's text holds the agent's question, so it is
+    refused), its body stored (no ``omitted_bytes`` or ``omitted_sha256``: a pointer's text
     is a fixed line, not the person's words), and ``verbatim`` a non-blank,
     exact substring of its text, the rule ``elect`` applies to a quote.
     Anything else, or a payload that cannot be read, is False.
     """
     if row["kind"] != "utterance.captured" or row["item_id"] is not None:
         return False
-    if row["channel"] not in CAPTURE_CHANNELS:
+    if row["channel"] != PROMPT_CHANNEL:
         return False
     if type(verbatim) is not str or verbatim.strip() == "":
         return False

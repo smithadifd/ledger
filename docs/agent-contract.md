@@ -183,15 +183,21 @@ quoted evidence, and `ledger lint-quotes` can only check an election.
 Never append a copy of the person's words to an item, not even to give a
 decision record its source. A settled `decision.recorded` names its source in
 `source_event_id`, and it may cite the harness's capture of the person's
-prompt or picker answer directly: the capture's event id, when the record's
-`verbatim` is an exact substring of the captured text. A capture whose body
-was left out for its size, a `verbatim` that is not in its text, and every
-other source with no item are refused with `source-event-other-item:N`. On
-that refusal, record the answer as an election instead:
+typed prompt (channel `hook:prompt`) directly: the capture's event id, when
+the record's `verbatim` is an exact substring of the captured text. A picker
+capture (`hook:picker`) is refused: its text holds the question you
+displayed as well as the person's choice, so words in it need not be the
+person's. A picker capture, a capture whose body was left out for its size,
+a `verbatim` that is not in its text, and every other source with no item
+are refused with `source-event-other-item:N`. On that refusal, record the
+answer as an election instead:
 `ledger elect ITEM ... --quote-ref CAPTURE --quote "..."`, plus `--ask K`
 when it answers an ask, then cite the election's event id as the record's
-`source_event_id`. A `decision.standing` that settles a record cannot cite a
-capture; cite an election.
+`source_event_id`. That is also the route for a person's picker choice.
+`elect` also refuses a capture whose body was left out (`pointer_utterance`),
+so neither route records the words of a prompt too large to store. A
+`decision.standing` that settles a record cannot cite a capture; cite an
+election.
 
 ## Actor stamps
 

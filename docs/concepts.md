@@ -366,12 +366,12 @@ runs inside the store's append transaction, so every writer meets it:
 - that source event must be on the decision's own item or on an item the
   decision is tagged with. One source with no item is accepted, for a
   settled `decision.recorded` only: the harness's capture of the person's
-  prompt or picker answer (`utterance.captured` on a `hook:` channel, which
-  only `ledger capture` writes), whose body was stored, when the record's
+  typed prompt (`utterance.captured` on `hook:prompt`, which only
+  `ledger capture` writes), whose body was stored, when the record's
   `verbatim` is an exact substring of its text. Every other source with no
-  item, a hand-appended utterance included, is refused
-  (`source-event-other-item:N`); a `decision.standing` cites an election
-  instead;
+  item, a picker capture and a hand-appended utterance included, is refused
+  (`source-event-other-item:N`); a picker choice and a `decision.standing`
+  cite an election instead;
 - `superseded` needs `superseded_by` and is final;
 - a role's position is recorded with `relayed_by`, the person who relayed
   it, so it is never stored as that person's own words.

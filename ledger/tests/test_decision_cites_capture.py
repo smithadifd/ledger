@@ -1,6 +1,7 @@
 """A settled decision record may cite the harness's capture of the person's
-words directly, and only that capture: an ``utterance.captured`` with no item
-on a capture channel, its body stored, holding the record's ``verbatim``."""
+typed prompt directly, and only that capture: an ``utterance.captured`` with no
+item on ``hook:prompt``, its body stored, holding the record's ``verbatim``.
+A picker capture is refused: its text holds the agent's question."""
 from __future__ import annotations
 
 import io
@@ -18,10 +19,11 @@ from ledger.export import export_events, hash_body, write_event_files, write_wat
 from ledger.restore import restore_export
 from ledger.schema import ValidationError
 from ledger.store import GENESIS_HASH, Event, event_digest
-from ledger.verbs.capture import PROMPT_CAP_BYTES, write_capture
+from ledger.verbs.capture import PROMPT_CAP_BYTES, picker_capture, write_capture
 
 ITEM = "TK-300"
 PROMPT = "use backoff for the sync job"
+QUESTION = "Should we use backoff for the sync job?"
 
 
 @pytest.fixture
@@ -37,6 +39,27 @@ def _capture(lg, prompt: str = PROMPT, prompt_id: str = "q1") -> int:
     hook = {"hook_event_name": "UserPromptSubmit", "session_id": "s1",
             "prompt_id": prompt_id, "prompt": prompt}
     return write_capture(lg, "prompt", hook).id
+
+
+def _picker_hook(answer: str | None, tool_use_id: str = "tu1") -> dict[str, Any]:
+    """An AskUserQuestion PostToolUse input: ``answer`` None leaves it unanswered."""
+    return {"hook_event_name": "PostToolUse", "tool_name": "AskUserQuestion",
+            "tool_use_id": tool_use_id, "session_id": "s1",
+            "tool_input": {"questions": [{"question": QUESTION,
+                                          "options": [{"label": "Use backoff"},
+                                                      {"label": "No"}]}]},
+            "tool_response": {"answers": {} if answer is None else {QUESTION: answer}}}
+
+
+def _picker(lg, answer: str | None) -> int:
+    return write_capture(lg, "picker", _picker_hook(answer)).id
+
+
+# The agent's question words with the answer No, the same words unanswered, and
+# the chosen option itself: each is in the picker capture's text, and each is
+# refused, because the capture is not the person's typed prompt.
+PICKER_CASES = [("No", "use backoff"), (None, "use backoff"), ("Use backoff", "Use backoff")]
+PICKER_IDS = ["question-words-answered-no", "question-words-unanswered", "chosen-option"]
 
 
 def _record_payload(source: int, verbatim: str = "use backoff",
@@ -69,6 +92,14 @@ def test_settled_record_cites_a_prompt_capture(ledger) -> None:
 def test_whole_prompt_as_verbatim_is_accepted(ledger) -> None:
     capture = _capture(ledger)
     decision = _record(ledger, capture, verbatim=PROMPT).id
+    assert _standing(ledger, decision) == "settled"
+
+
+def test_prompt_capture_of_the_question_words_settles(ledger) -> None:
+    # The same words a picker capture is refused on are accepted when the
+    # person typed them.
+    capture = _capture(ledger, prompt=QUESTION)
+    decision = _record(ledger, capture).id
     assert _standing(ledger, decision) == "settled"
 
 
@@ -112,6 +143,19 @@ def test_no_hand_writer_can_use_a_capture_channel(ledger) -> None:
         ledger.append(kind="utterance.captured", payload={"text": PROMPT},
                       idempotency_key="forged", channel="hook:prompt",
                       provenance_class="submitted-prompt")
+
+
+@pytest.mark.parametrize("answer, verbatim", PICKER_CASES, ids=PICKER_IDS)
+def test_picker_capture_holding_the_verbatim_is_refused(ledger, answer, verbatim) -> None:
+    capture = _picker(ledger, answer)
+    row = ledger._conn.execute(
+        "SELECT channel, payload FROM events WHERE id = ?", (capture,)).fetchone()
+    assert row["channel"] == "hook:picker"
+    assert verbatim in json.loads(row["payload"])["text"]  # the substring rule would pass
+    before = len(ledger.events())
+    with pytest.raises(ValidationError, match=f"source-event-other-item:{capture}"):
+        _record(ledger, capture, verbatim=verbatim)
+    assert len(ledger.events()) == before
 
 
 def test_capture_with_omitted_body_is_refused(ledger) -> None:
@@ -160,11 +204,11 @@ def test_restore_accepts_an_export_with_a_record_citing_a_capture(ledger, tmp_pa
 
 
 def _hand_built_export(export_dir: Path, utterance: dict[str, Any], channel: str | None,
-                       verbatim: str) -> None:
+                       verbatim: str, provenance: str = "submitted-prompt") -> None:
     """A hash-chained export written by hand, past the append guard."""
     specs = [
         ("item.created", {"type": "ticket", "title": "Hand-built"}, ITEM, None, None),
-        ("utterance.captured", utterance, None, channel, "submitted-prompt"),
+        ("utterance.captured", utterance, None, channel, provenance),
         ("decision.recorded", _record_payload(2, verbatim=verbatim), ITEM, None, None),
     ]
     events: list[Event] = []
@@ -203,6 +247,20 @@ def test_restore_accepts_a_hand_built_capture_record(tmp_path) -> None:
 def test_restore_refuses_every_near_miss(tmp_path, utterance, channel, verbatim) -> None:
     export_dir = tmp_path / "export"
     _hand_built_export(export_dir, utterance, channel, verbatim)
+    dest = tmp_path / "restored" / "ledger.db"
+    with pytest.raises(LedgerError,
+                       match=r"restore refuses event 3 \(decision.recorded\): "
+                             r"source-event-other-item:2"):
+        restore_export(export_dir, dest, system="home")
+    assert not any(dest.parent.glob("ledger.db*")), "a refused restore left files behind"
+
+
+@pytest.mark.parametrize("answer, verbatim", PICKER_CASES, ids=PICKER_IDS)
+def test_restore_refuses_a_record_citing_a_picker_capture(tmp_path, answer, verbatim) -> None:
+    utterance = picker_capture(_picker_hook(answer))
+    assert verbatim in utterance["text"]
+    export_dir = tmp_path / "export"
+    _hand_built_export(export_dir, utterance, "hook:picker", verbatim, provenance="tool-answer")
     dest = tmp_path / "restored" / "ledger.db"
     with pytest.raises(LedgerError,
                        match=r"restore refuses event 3 \(decision.recorded\): "
