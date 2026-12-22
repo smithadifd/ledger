@@ -6,6 +6,7 @@ from ledger.card import _read_snapshot, spec_by_item
 from ledger.search import in_window, newest_event_times
 from ledger.verbs import (
     DEFAULT_LIMIT,
+    EMPTY_RESULT_HELP,
     EXIT_NOT_FOUND,
     CliError,
     Context,
@@ -24,6 +25,7 @@ from ledger.verbs.search import UNTIL_HELP, when_option
 
 
 def add_arguments(parser) -> None:
+    parser.epilog = EMPTY_RESULT_HELP
     parser.add_argument("--item")
     parser.add_argument("--type")
     parser.add_argument("--status")

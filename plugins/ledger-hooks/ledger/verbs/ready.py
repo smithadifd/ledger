@@ -5,6 +5,7 @@ from ledger import lease
 from ledger.card import _read_snapshot, spec_by_item
 from ledger.verbs import (
     DEFAULT_LIMIT,
+    EMPTY_RESULT_HELP,
     EXIT_NOT_FOUND,
     CliError,
     Context,
@@ -21,6 +22,7 @@ from ledger.verbs import (
 
 
 def add_arguments(parser) -> None:
+    parser.epilog = EMPTY_RESULT_HELP
     add_spec_filter_arguments(parser)
     parser.add_argument(
         "--limit",
