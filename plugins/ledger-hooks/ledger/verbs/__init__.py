@@ -288,7 +288,31 @@ def item_dict(
         "state_event_id": row["state_event_id"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+        # The current spec's version, or None when the item has no spec.
+        "spec_version": row["spec_version"],
     }
+
+
+def add_spec_filter_arguments(parser) -> None:
+    """``--has-spec`` and ``--missing-spec``, which refuse each other.
+
+    Both set ``args.has_spec``: ``True``, ``False``, or ``None`` with neither.
+    """
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--has-spec",
+        dest="has_spec",
+        action="store_const",
+        const=True,
+        help="only the items that have a spec",
+    )
+    group.add_argument(
+        "--missing-spec",
+        dest="has_spec",
+        action="store_const",
+        const=False,
+        help="only the items that have no spec (not with --has-spec)",
+    )
 
 
 def format_items(items: list[Mapping[str, Any]]) -> str:
@@ -359,19 +383,28 @@ def resolve_limit(value: int | None) -> int:
 
 
 def require_item(lg: Ledger, item_id: str) -> dict[str, Any]:
-    for row in lg.items():
-        if row["item_id"] == item_id:
-            return item_dict(
-                row, spec_by_item(lg.events(item_id=item_id, kind="item.spec"))
-            )
-    raise CliError(f"item not found: {item_id}", code="not_found", exit_code=EXIT_NOT_FOUND)
+    # One item's row (v_items WHERE item_id = ?), not every item's.
+    row = lg.item(item_id)
+    if row is None:
+        raise CliError(
+            f"item not found: {item_id}", code="not_found", exit_code=EXIT_NOT_FOUND
+        )
+    return item_dict(row, spec_by_item(lg.events(item_id=item_id, kind="item.spec")))
 
 
-def lease_rows(lg: Ledger) -> dict[str, dict[str, Any]]:
-    """Every current claim's ``v_leases`` row, by item id."""
-    return {
-        row["item_id"]: dict(row) for row in lg._conn.execute("SELECT * FROM v_leases")
-    }
+def lease_rows(lg: Ledger, *, item_id: str | None = None) -> dict[str, dict[str, Any]]:
+    """Every current claim's ``v_leases`` row, by item id; with ``item_id``,
+    only that item's row (an empty dict when it holds no claim).
+
+    A lease row costs a correlated scan of the item's progress events, so a
+    read about one item asks for that item's lease alone instead of paying
+    for every claim in the ledger.
+    """
+    if item_id is None:
+        cursor = lg._conn.execute("SELECT * FROM v_leases")
+    else:
+        cursor = lg._conn.execute("SELECT * FROM v_leases WHERE item_id = ?", (item_id,))
+    return {row["item_id"]: dict(row) for row in cursor}
 
 
 def read_item(
