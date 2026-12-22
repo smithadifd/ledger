@@ -81,6 +81,10 @@ class Verb:
     # 3.11's argparse leaves such a positional over as an unrecognized
     # argument (3.12 fills it), so the CLI hands the leftovers to this one.
     late_positional: str | None = None
+    # False for a verb that reads no database: the CLI runs it without --db
+    # or LEDGER_DB, reads no session model record, and its Context.db is the
+    # path given, or empty.
+    needs_db: bool = True
 
 
 @dataclass

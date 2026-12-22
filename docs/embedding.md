@@ -59,6 +59,9 @@ VERB = Verb(name="hello", help="say hello", add_arguments=add_arguments, run=run
 
 or a `register(table)` function that adds several. Set `writes=True` on a
 verb that writes, so the CLI requires `LEDGER_HARNESS` before running it.
+Set `needs_db=False` on a verb that reads no database, so the CLI runs it
+without `--db` or `LEDGER_DB` (its `Context.db` is then the path given, or
+empty, and no session model record is read).
 Rules:
 
 - The ledger never imports a plugin by name: the caller imports it and

@@ -164,6 +164,15 @@ def _opt_str(value: Any, name: str) -> str | None:
     return value
 
 
+def generic_append_refuses(kind: str) -> bool:
+    """Whether the generic writers (``ledger append``, ``append-many`` and
+    the library's ``append`` and ``append_many``) refuse ``kind`` as
+    reserved (``reserved-kind:<kind>``): a ``loop.`` kind or one of
+    ``RESERVED_KINDS``. The one rule ``_append`` reads and ``ledger kinds``
+    prints."""
+    return kind.startswith(RESERVED_KIND_PREFIX) or kind in RESERVED_KINDS
+
+
 def restore_needs_accept_flag(kind: str) -> bool:
     """Whether an exported event of ``kind`` restores only with
     ``--accept-loop-events`` (library: ``accept_loop_events``), after the
@@ -1043,9 +1052,9 @@ class Ledger:
         if type(kind) is not str or not kind:
             raise ValidationError("unknown-kind:")
         if internal:
-            if not kind.startswith(RESERVED_KIND_PREFIX) and kind not in RESERVED_KINDS:
+            if not generic_append_refuses(kind):
                 raise ValidationError(f"internal-kind-required:{kind}")
-        elif kind.startswith(RESERVED_KIND_PREFIX) or kind in RESERVED_KINDS:
+        elif generic_append_refuses(kind):
             raise ValidationError(f"reserved-kind:{kind}")
         if type(idempotency_key) is not str or not idempotency_key:
             raise ValidationError("missing-key:idempotency_key")
@@ -1808,6 +1817,7 @@ __all__ = [
     "claim_database",
     "connect",
     "event_digest",
+    "generic_append_refuses",
     "is_search_index_tables",
     "item_is_loop_managed",
     "load_migrations",

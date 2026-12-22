@@ -34,6 +34,7 @@ from ledger.verbs import export_item
 from ledger.verbs import grants
 from ledger.verbs import guidance
 from ledger.verbs import index
+from ledger.verbs import kinds
 from ledger.verbs import link
 from ledger.verbs import links
 from ledger.verbs import lint_quotes
@@ -77,6 +78,7 @@ MODULES = (
     grants,
     guidance,
     index,
+    kinds,
     link,
     links,
     lint_quotes,
