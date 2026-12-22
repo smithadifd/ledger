@@ -221,12 +221,10 @@ def _run(
         harness=_env("LEDGER_HARNESS"),
         # The session's own model record beside the database wins over
         # LEDGER_MODEL (ledger/session_model.py). Resolved once, so one
-        # invocation stamps one model on every event it writes.
-        model=(
-            resolve_model(db, session, _env("LEDGER_MODEL"))
-            if verb.needs_db
-            else _env("LEDGER_MODEL")
-        ),
+        # invocation stamps one model on every event it writes. A verb that
+        # needs no database may run with db None: resolve_model then reads no
+        # record and returns LEDGER_MODEL, and nothing opens a database.
+        model=resolve_model(db, session, _env("LEDGER_MODEL")),
         session=session,
         roadmap_parser=roadmap_parser,
         search_fallback_root=search_fallback_root,
