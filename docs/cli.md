@@ -170,7 +170,8 @@ Every refusal writes no lease.
 **`reclaim-handoff ITEM --intent EVENT_ID --claim EVENT_ID --from HOLDER --to SEAT@SESSION --declare-seat-lost --authority operator|successor --declared-by NAME --evidence REF`**
 Recover a dead session hand-off: move the claim a session-mode step left
 without an expiry from its holder, whose seat is lost, to a named successor.
-It is the one verb that writes loop-reserved events, and it calls
+It is one of the two verbs that write loop-reserved events (`abandon-item`
+is the other), and it calls
 `ledger.loop.reclaim_handoff`, which holds every check (see
 [docs/embedding.md](embedding.md), Reclaiming a dead session hand-off).
 Nothing is read from the item for you: `--intent` and `--claim` are the
@@ -206,6 +207,31 @@ events as `reclaimed`, `done` and `claim`.
 ledger reclaim-handoff it-1a2b3c4d5e6f --intent 41 --claim 42 \
   --from roll-seat-1@4f2a --to roll-seat-2@9c1d --declare-seat-lost \
   --authority operator --declared-by operator-1 --evidence "pane closed, no seat process"
+```
+
+**`abandon-item ITEM --declare-abandoned --declared-by NAME --evidence REF [--holder HOLDER]`**
+Close a loop-managed item whose work will never merge, without recording a
+merge that did not happen; `ledger state ITEM --status closed` stays refused
+on such an item (`reserved-transition:loop-close`). The verb calls
+`ledger.loop.abandon_item`, which holds every check (see
+[docs/embedding.md](embedding.md), Abandoning a loop-managed item).
+`--declare-abandoned` is required: it declares that the work will never
+merge, attributed to `--declared-by`, with `--evidence`, one line of at most
+300 characters saying why. It is attribution, not authentication. `--holder`
+is your own name on the item's claim when you hold it: another holder's live
+claim refuses (`loop-abandon-claim-live`). An item that is already closed,
+has a finished merge or has an unfinished operation is refused too. One
+event is written, `loop.closed` with payload version 2 (`outcome`
+`abandoned`, `declared_by` and `evidence`, no merge id), or nothing; every
+refusal exits 3. Such a close settles no decision. The same command again
+prints `already abandoned` and writes nothing; other evidence for the same
+item is refused as a conflict. The database must exist; the verb never
+creates one. Text output is `abandoned ITEM event=N` (TAB-separated);
+`--json` carries `created` and the event as `closed`.
+
+```sh
+ledger abandon-item it-1a2b3c4d5e6f --declare-abandoned \
+  --declared-by operator-1 --evidence "superseded by it-9f8e7d6c5b4a; branch deleted"
 ```
 
 **`claim-system NAME`** Claim this database for a system, for example `work` or

@@ -10,7 +10,8 @@ library, ``ledger append``, batch appends) meets the same rules:
 * lean -> settled needs a source event: an id already in this ledger, of a
   kind that records something outside the decision itself (an outside
   event such as a merge or reply, an election, a captured utterance, or a
-  loop merge or close). Elapsed time or silence never settles a decision.
+  loop merge or the close that names one). Elapsed time or silence never
+  settles a decision, and neither does an abandoned item's close.
   An utterance counts only when its provenance class says a person wrote it
   or answered a picker; generated or drafted text never settles anything.
 * the source event sits on the decision's own item, or on an item the
@@ -44,6 +45,8 @@ from .schema import LOOP_RECLAIM_DECLARATION, PROMPT_CHANNEL, ValidationError
 
 # Kinds that can settle a decision. loop.done counts only for a merge, and
 # never one whose outcome is seat-lost (a lost seat, not a merge).
+# loop.closed counts only when it names its merge (merge_done_event_id):
+# an abandoned item's close (payload version 2) names none and never counts.
 SETTLING_KINDS = frozenset({
     "outside.recorded",
     "decision.elected",
@@ -69,6 +72,8 @@ def is_settling(row: Mapping[str, Any]) -> bool:
     kind = row["kind"]
     if kind == "utterance.captured":
         return row["provenance_class"] in REPLY_PROVENANCE
+    if kind == "loop.closed":
+        return "merge_done_event_id" in json.loads(row["payload"])
     if kind in SETTLING_KINDS:
         return True
     if kind == "loop.done":

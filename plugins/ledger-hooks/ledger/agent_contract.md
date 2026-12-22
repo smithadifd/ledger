@@ -44,6 +44,10 @@ exists to prevent.
 `gate` or `guidance`, and refuses any other word. There is no `task`: use
 `ticket`.
 
+A loop-managed item refuses `ledger state ITEM --status closed`
+(`reserved-transition:loop-close`). When its work will never merge, close it
+with `ledger abandon-item ITEM --declare-abandoned --declared-by NAME --evidence REF`.
+
 Use the verbs `note`, `link`, `ask-display`, `pick` and `elect`. Never write
 a hand-made append script. Two events have no verb of their own and go
 through one plain `ledger append` command each: `decision.asked` (the
