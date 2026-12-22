@@ -280,7 +280,31 @@ def item_dict(
         "state_event_id": row["state_event_id"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+        # The current spec's version, or None when the item has no spec.
+        "spec_version": row["spec_version"],
     }
+
+
+def add_spec_filter_arguments(parser) -> None:
+    """``--has-spec`` and ``--missing-spec``, which refuse each other.
+
+    Both set ``args.has_spec``: ``True``, ``False``, or ``None`` with neither.
+    """
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--has-spec",
+        dest="has_spec",
+        action="store_const",
+        const=True,
+        help="only the items that have a spec",
+    )
+    group.add_argument(
+        "--missing-spec",
+        dest="has_spec",
+        action="store_const",
+        const=False,
+        help="only the items that have no spec (not with --has-spec)",
+    )
 
 
 def format_items(items: list[Mapping[str, Any]]) -> str:
