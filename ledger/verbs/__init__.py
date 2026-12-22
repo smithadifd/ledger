@@ -40,6 +40,14 @@ EXIT_INTEGRITY = 4
 EXIT_STALE = 5
 _MAX_EVENT_ID = 2**63 - 1  # SQLite integer ceiling
 
+# The help epilog of every reading verb that answers a read matching nothing
+# with ``CliError(code="empty", exit_code=EXIT_NOT_FOUND)``.
+EMPTY_RESULT_HELP = (
+    "When nothing matches, the exit code is 1 and --json prints ok false with "
+    "error.code empty. Any other error.code is a failure, exit 1 included "
+    "(missing_db, not_found), so tell the two apart by the code."
+)
+
 
 class CliError(Exception):
     """A user-facing CLI failure with a stable error code and exit status."""
