@@ -16,6 +16,16 @@ library, ``ledger append``, batch appends) meets the same rules:
 * the source event sits on the decision's own item, or on an item the
   decision is tagged with as a ticket. The tag is the declared link that lets
   a decision span tickets; an event on any other item is refused.
+* one source with no item is accepted, for a settled ``decision.recorded``
+  only: the harness's own capture of the person's typed prompt (an
+  ``utterance.captured`` on ``hook:prompt``, which only the capture writer
+  can write), whose body was stored, holding the record's ``verbatim`` as an
+  exact substring. So the record cites the person's words where the harness
+  stored them, and nobody appends a copy. A picker capture (``hook:picker``)
+  is refused: its text holds the question the agent displayed as well as the
+  choice, so words in it need not be the person's; a picker choice is
+  recorded as an election. ``decision.standing`` has no field for the words
+  and cites an election instead. Every other source with no item is refused.
 * superseded needs ``superseded_by``, the decision that replaces it, and is
   final: a superseded decision takes no further standing.
 * a role's position is recorded with ``relayed_by``, the person who relayed
@@ -30,7 +40,7 @@ import json
 import sqlite3
 from typing import Any, Mapping
 
-from .schema import LOOP_RECLAIM_DECLARATION, ValidationError
+from .schema import LOOP_RECLAIM_DECLARATION, PROMPT_CHANNEL, ValidationError
 
 # Kinds that can settle a decision. loop.done counts only for a merge, and
 # never one whose outcome is seat-lost (a lost seat, not a merge).
@@ -49,7 +59,8 @@ REPLY_PROVENANCE = frozenset({"submitted-prompt", "tool-answer"})
 
 def _event(conn: sqlite3.Connection, event_id: int) -> sqlite3.Row | None:
     return conn.execute(
-        "SELECT id, kind, item_id, payload, provenance_class FROM events WHERE id = ?",
+        "SELECT id, kind, item_id, payload, provenance_class, channel"
+        " FROM events WHERE id = ?",
         (event_id,),
     ).fetchone()
 
@@ -69,12 +80,52 @@ def is_settling(row: Mapping[str, Any]) -> bool:
     return False
 
 
+def _capture_holds(row: Mapping[str, Any], verbatim: Any) -> bool:
+    """True only when ``row`` is a harness capture of the person's typed
+    prompt, with no item, that holds ``verbatim`` word for word.
+
+    The form is exact: an ``utterance.captured`` with no item, on
+    ``hook:prompt`` (the store lets only the capture writer write it; a
+    ``hook:picker`` capture's text holds the agent's question, so it is
+    refused), its body stored (no ``omitted_bytes`` or ``omitted_sha256``: a pointer's text
+    is a fixed line, not the person's words), and ``verbatim`` a non-blank,
+    exact substring of its text, the rule ``elect`` applies to a quote.
+    Anything else, or a payload that cannot be read, is False.
+    """
+    if row["kind"] != "utterance.captured" or row["item_id"] is not None:
+        return False
+    if row["channel"] != PROMPT_CHANNEL:
+        return False
+    if type(verbatim) is not str or verbatim.strip() == "":
+        return False
+    try:
+        payload = json.loads(row["payload"])
+    except (TypeError, ValueError):
+        return False
+    if type(payload) is not dict:
+        return False
+    if "omitted_bytes" in payload or "omitted_sha256" in payload:
+        return False
+    text = payload.get("text")
+    return type(text) is str and verbatim in text
+
+
 def _require_source(
     conn: sqlite3.Connection,
     source_event_id: Any,
     item_id: str | None,
     tags: list[Mapping[str, Any]],
+    *,
+    verbatim: Any = None,
 ) -> None:
+    """Refuse a settling source that is missing, cannot settle, or is not
+    linked to the decision.
+
+    ``verbatim`` is passed for a ``decision.recorded`` only: with it, a
+    harness capture with no item that holds those words is a linked source
+    (``_capture_holds``). Without it (``decision.standing``), every source
+    with no item is refused.
+    """
     if source_event_id is None:
         raise ValidationError("settled-needs-source-event")
     row = _event(conn, source_event_id)
@@ -87,6 +138,8 @@ def _require_source(
             )
         raise ValidationError(f"source-event-cannot-settle:{row['kind']}")
     source_item = row["item_id"]
+    if source_item is None and verbatim is not None and _capture_holds(row, verbatim):
+        return
     linked = source_item == item_id or {"type": "ticket", "id": source_item} in tags
     if source_item is None or not linked:
         raise ValidationError(f"source-event-other-item:{source_event_id}")
@@ -122,7 +175,13 @@ def check_event(
         if payload["who_kind"] == "role" and "relayed_by" not in payload:
             raise ValidationError("role-needs-relayed-by")
         if payload["standing"] == "settled":
-            _require_source(conn, payload.get("source_event_id"), item_id, payload["tags"])
+            _require_source(
+                conn,
+                payload.get("source_event_id"),
+                item_id,
+                payload["tags"],
+                verbatim=payload["verbatim"],
+            )
         elif "source_event_id" in payload:
             if _event(conn, payload["source_event_id"]) is None:
                 raise ValidationError(f"unknown-source-event:{payload['source_event_id']}")

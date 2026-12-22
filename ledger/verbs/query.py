@@ -13,6 +13,7 @@ from ledger.verbs import (
     Result,
     UsageError,
     Verb,
+    add_spec_filter_arguments,
     format_items,
     item_dict,
     lease_rows,
@@ -51,6 +52,7 @@ def add_arguments(parser) -> None:
         help="only the items that are not closed (open, claimed or blocked); with "
         "--blocks, the blockers a card counts",
     )
+    add_spec_filter_arguments(parser)
     parser.add_argument(
         "--since",
         metavar="DATE",
@@ -107,9 +109,12 @@ def run(args, ctx: Context) -> Result:
         matched = []
         moment = lease.now()
         with _read_snapshot(lg):
-            rows = lg.items_with_revision()
-            leases = lease_rows(lg)
-            specs = spec_by_item(lg.events(kind="item.spec"))
+            # --item reads that one item's row, lease and specs in SQL, not
+            # every item's and every claim's.
+            only = args.item or None
+            rows = lg.items_with_revision(item_id=only, has_spec=args.has_spec)
+            leases = lease_rows(lg, item_id=only)
+            specs = spec_by_item(lg.events(item_id=only, kind="item.spec"))
         for row in rows:
             # The status a reader acts on: an expired claim reads open.
             held = leases.get(row["item_id"])
@@ -120,8 +125,6 @@ def run(args, ctx: Context) -> Result:
             item["revision"] = row["revision"]
             item["parent_id"] = row["parent_id"]
             item["children_open"] = row["children_open"]
-            if args.item and item["item_id"] != args.item:
-                continue
             if args.type and item["type"] != args.type:
                 continue
             if args.status and item["status"] != args.status:
