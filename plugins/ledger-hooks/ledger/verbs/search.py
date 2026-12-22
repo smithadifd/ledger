@@ -15,6 +15,7 @@ from ledger.search import (
     search,
 )
 from ledger.verbs import (
+    EMPTY_RESULT_HELP,
     EXIT_NOT_FOUND,
     EXIT_REFUSED,
     CliError,
@@ -37,6 +38,7 @@ UNTIL_HELP = "ISO date or date-time, inclusive (a bare date keeps the whole day)
 
 
 def add_arguments(parser) -> None:
+    parser.epilog = EMPTY_RESULT_HELP
     parser.add_argument(
         "query",
         nargs="*",

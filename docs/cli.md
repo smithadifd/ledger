@@ -25,6 +25,18 @@ JSON object on stdout:
 {"data": null, "error": {"code": "missing_harness", "message": "LEDGER_HARNESS is required for writes; set it, e.g. LEDGER_HARNESS=claude-code"}, "ok": false}
 ```
 
+**An empty result.** `search`, `query`, `ready`, `events`, `decisions`,
+`links` and `questions` answer a read that matches nothing with exit 1, one
+line on stderr and, under `--json`, `ok: false` with `error.code` `empty`:
+
+```json
+{"data": null, "error": {"code": "empty", "message": "no matching rows"}, "ok": false}
+```
+
+Any other `error.code` is a failure. Exit 1 alone does not tell the two
+apart: a missing database (`missing_db`) and an unknown item (`not_found`)
+exit 1 too, so a script reads the code.
+
 ## Exit codes
 
 | Code | Name | Meaning |
@@ -499,8 +511,26 @@ written by some other call), the call is refused as `partial_write` and writes
 nothing; use a different key.
 
 **`append-many ITEM [--expect-revision ID]`** Read a JSON array of
-`{kind, payload, ...}` objects from stdin and append them for one item in
-one transaction: all land or none do.
+objects from standard input and append them, in order, for one item in one
+transaction: all land or none do. The keys of each object:
+
+| Key | Value |
+|-----|-------|
+| `kind` | required; the event kind, a string |
+| `payload` | required; the event's payload, a JSON object |
+| `idempotency_key` | optional string; a retry under a stored key writes nothing |
+| `payload_version` | optional integer, 1 by default |
+| `channel`, `provenance_class` | optional strings, as `append`'s flags |
+| `item_id` | optional string; must equal `ITEM` |
+
+Any other key, or an empty array, is a usage error (exit 2) and nothing is
+written.
+
+```sh
+echo '[{"kind": "item.note", "payload": {"text": "decided: A because B"}},
+  {"kind": "item.stopped", "payload": {"point": "A is in", "phase": "build"}}]' |
+  ledger append-many it-1a2b3c4d5e6f
+```
 
 ## Decision verbs
 
