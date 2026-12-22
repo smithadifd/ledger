@@ -106,9 +106,12 @@ def run(args, ctx: Context) -> Result:
         moment = lease.now()
         with _read_snapshot(lg):
             rows = lg.items_with_revision()
-            leases = lease_rows(lg)
+            # --item reads that one item's lease, not every claim's.
+            leases = lease_rows(lg, item_id=args.item or None)
             specs = spec_by_item(lg.events(kind="item.spec"))
         for row in rows:
+            if args.item and row["item_id"] != args.item:
+                continue
             # The status a reader acts on: an expired claim reads open.
             held = leases.get(row["item_id"])
             item = read_item(item_dict(row, specs), held, at=moment)
@@ -118,8 +121,6 @@ def run(args, ctx: Context) -> Result:
             item["revision"] = row["revision"]
             item["parent_id"] = row["parent_id"]
             item["children_open"] = row["children_open"]
-            if args.item and item["item_id"] != args.item:
-                continue
             if args.type and item["type"] != args.type:
                 continue
             if args.status and item["status"] != args.status:
