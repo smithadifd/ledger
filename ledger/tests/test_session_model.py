@@ -1050,12 +1050,19 @@ def _writer_case(verb: str, monkeypatch, db: str, tmp_path: Path) -> tuple[list[
         return ["reclaim-handoff", ITEM, "--intent", str(intent.id), "--claim", str(intent.id + 1),
                 "--from", "seat-a@s1", "--to", "seat-b@s2", "--declare-seat-lost",
                 "--authority", "operator", "--declared-by", "op", "--evidence", "e"], ""
+    if verb == "abandon-item":
+        from ledger.loop import manage_item
+
+        with open_ledger(db, create=False) as lg:
+            manage_item(lg, ITEM, idempotency_key="manage")
+        return ["abandon-item", ITEM, "--declare-abandoned", "--declared-by", "op",
+                "--evidence", "e"], ""
     raise AssertionError(verb)
 
 
 WRITER_VERBS = ["new", "append", "append-many", "note", "link", "state", "spec", "doc",
                 "elect", "pick", "entity", "claim", "claim-system", "guidance", "capture",
-                "reclaim-handoff"]
+                "reclaim-handoff", "abandon-item"]
 
 
 @pytest.mark.parametrize("verb", WRITER_VERBS)
