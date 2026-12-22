@@ -283,7 +283,7 @@ def _old_item(self, item_id):
     return None
 
 
-def _old_items_with_revision(self, *, item_id=None):
+def _old_items_with_revision(self, *, item_id=None, has_spec=None):
     """The read before this change: every item, filtered after the read."""
     rows = [
         dict(row)
@@ -292,7 +292,12 @@ def _old_items_with_revision(self, *, item_id=None):
             "WHERE e.item_id = v.item_id) AS revision FROM v_items v"
         )
     ]
-    return [row for row in rows if item_id is None or row["item_id"] == item_id]
+    return [
+        row
+        for row in rows
+        if (item_id is None or row["item_id"] == item_id)
+        and (has_spec is None or (row["spec_version"] is not None) == has_spec)
+    ]
 
 
 def test_single_item_output_equals_the_every_item_read(mixed, monkeypatch, frozen) -> None:

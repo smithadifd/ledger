@@ -48,7 +48,21 @@ Use the verbs `note`, `link`, `ask-display`, `pick` and `elect`. Never write
 a hand-made append script. Two events have no verb of their own and go
 through one plain `ledger append` command each: `decision.asked` (the
 question you put to the person) and `item.stopped` (see the close rule).
+`append` takes the item as `--item ITEM`, never as a bare word.
 Never write the person's words yourself: the harness captures them.
+
+To write several events on one item, all or none, use
+`ledger append-many ITEM`. It reads the events from standard input as one
+JSON array of objects. Each object takes `kind` and `payload` (a JSON
+object), both required, and may add `idempotency_key`, `payload_version`,
+`channel`, `provenance_class` and `item_id` (which must equal `ITEM`); any
+other key is refused:
+
+```sh
+echo '[{"kind": "item.note", "payload": {"text": "decided: A because B"}},
+  {"kind": "item.stopped", "payload": {"point": "A is in", "phase": "build"}}]' |
+  ledger append-many ITEM
+```
 
 ## Reading order
 

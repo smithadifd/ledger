@@ -25,6 +25,18 @@ JSON object on stdout:
 {"data": null, "error": {"code": "missing_harness", "message": "LEDGER_HARNESS is required for writes; set it, e.g. LEDGER_HARNESS=claude-code"}, "ok": false}
 ```
 
+**An empty result.** `search`, `query`, `ready`, `events`, `decisions`,
+`links` and `questions` answer a read that matches nothing with exit 1, one
+line on stderr and, under `--json`, `ok: false` with `error.code` `empty`:
+
+```json
+{"data": null, "error": {"code": "empty", "message": "no matching rows"}, "ok": false}
+```
+
+Any other `error.code` is a failure. Exit 1 alone does not tell the two
+apart: a missing database (`missing_db`) and an unknown item (`not_found`)
+exit 1 too, so a script reads the code.
+
 ## Exit codes
 
 | Code | Name | Meaning |
@@ -499,8 +511,26 @@ written by some other call), the call is refused as `partial_write` and writes
 nothing; use a different key.
 
 **`append-many ITEM [--expect-revision ID]`** Read a JSON array of
-`{kind, payload, ...}` objects from stdin and append them for one item in
-one transaction: all land or none do.
+objects from standard input and append them, in order, for one item in one
+transaction: all land or none do. The keys of each object:
+
+| Key | Value |
+|-----|-------|
+| `kind` | required; the event kind, a string |
+| `payload` | required; the event's payload, a JSON object |
+| `idempotency_key` | optional string; a retry under a stored key writes nothing |
+| `payload_version` | optional integer, 1 by default |
+| `channel`, `provenance_class` | optional strings, as `append`'s flags |
+| `item_id` | optional string; must equal `ITEM` |
+
+Any other key, or an empty array, is a usage error (exit 2) and nothing is
+written.
+
+```sh
+echo '[{"kind": "item.note", "payload": {"text": "decided: A because B"}},
+  {"kind": "item.stopped", "payload": {"point": "A is in", "phase": "build"}}]' |
+  ledger append-many it-1a2b3c4d5e6f
+```
 
 ## Decision verbs
 
@@ -670,7 +700,7 @@ decision.elected` find it. With nothing to list it exits 1.
 
 ## Reading verbs
 
-**`query [--item ID] [--type TYPE] [--status STATUS] [--open] [--parent ID] [--duplicate-of ID] [--blocks ID] [--since DATE] [--until DATE] [--limit N | --all]`**
+**`query [--item ID] [--type TYPE] [--status STATUS] [--open] [--parent ID] [--duplicate-of ID] [--blocks ID] [--has-spec | --missing-spec] [--since DATE] [--until DATE] [--limit N | --all]`**
 Current items, at most 50 unless `--limit` says otherwise; `--all` removes the cap
 (with `--limit` it is a usage error, and `limit` in the JSON is then `null`). `--parent ID`
 keeps the children of `ID` (items whose current `child-of` anchor is `ID`).
@@ -679,12 +709,18 @@ keeps the children of `ID` (items whose current `child-of` anchor is `ID`).
 `blocks` link to `ID`, whatever their status. `--open` keeps the items that are
 not closed (`open`, `claimed` or `blocked`); with `--blocks ID` that is the set
 of blockers the card counts, since the card leaves closed blockers out.
-Without `--open` the output is unchanged. `--since` and
+Without `--open` the output is unchanged. `--has-spec` keeps the items that
+have a spec and `--missing-spec` the items that have none; the two together are
+a usage error (exit 2). Either one is applied before the row cap, so `--limit`
+counts matching rows: `ledger query --type ticket --open --missing-spec --all`
+lists every ticket that is not closed and has no spec. `--since` and
 `--until` keep the items whose newest event falls in the window, with the
 same date forms and the same refusals as `search`. Exit 1 when nothing
 matches. Each row in `items` carries the item's fields plus `revision`, `parent_id`
-(the item's current `child-of` anchor as a string id, or `null`) and `children_open` (how
-many of its children are not closed, an integer of 0 or more). The text output lists
+(the item's current `child-of` anchor as a string id, or `null`), `children_open` (how
+many of its children are not closed, an integer of 0 or more) and `spec_version`
+(the version of the item's current spec, an integer, or `null` when it has no
+spec). The text output lists
 id, type, status and title only.
 
 `status` in `query`, `ready` and `card` is the status a reader acts on: a
@@ -738,9 +774,12 @@ current type, title and status.
 ledger questions --type ticket
 ```
 
-**`ready [--limit N]`** Open items with no open blocker, including claimed
+**`ready [--has-spec | --missing-spec] [--limit N]`** Open items with no open blocker, including claimed
 items whose lease expired; those read `open`, with `recorded_status`,
-`expired_holder` and `expires_at` as in `query`.
+`expired_holder` and `expires_at` as in `query`. Each `--json` row also carries
+`spec_version`, and `--has-spec` and `--missing-spec` narrow the list, as in
+`query`. They do not change what ready means: an item with no spec is still
+ready.
 
 **`card ITEM [--md PATH] [--full]`** A bounded resume card: header (revision and
 source event ids), fields, decisions, open questions with their options, the
