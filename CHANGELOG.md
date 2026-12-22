@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-22
 
-A new verb and a new reserved event kind, so the release that ships this is a minor version: 0.8.0 (docs/releasing.md, Choosing the version).
+A dead session hand-off can be recovered with a new verb, `reclaim-handoff`, which writes a new reserved event kind, `loop.reclaimed`. `claim` checks the revision, item state and holder names before writing, `doctor` points a stale session hand-off at the recovery, `query` and `ready` show and filter on each item's spec version, a read about one item reads only that item, the credential scan no longer reports one known test placeholder, and help states three things it left out. No schema migration.
 
 - **`claim` checks the revision, item state and both holder names before writing.** `--expect-revision ID|none` uses the same grammar and atomic `stale_revision` refusal as `append-many`. Closed and unknown states refuse without a lease; stopped and blocked items remain claimable. With `--claim` and no `--owner`, the owner is the claim name; the bare form keeps the actor default. A live lease conflicts if either owner or claim differs, except an owner-only lease accepts any claim by that owner; a claim-only lease still accepts matching owner and claim names.
 
@@ -14,7 +14,9 @@ A new verb and a new reserved event kind, so the release that ships this is a mi
 - **Help and the short contract state three things they left out.** `append-many --help`, `docs/cli.md` and the contract page say that the events are one JSON array on standard input, which keys each object takes, and give an example. `docs/cli.md` and the help of `search`, `query`, `ready`, `events`, `decisions`, `links` and `questions` say that a read matching nothing exits 1 with `error.code` `empty` under `--json`. The short form `resume --brief` prints names the `--type` choices beside `new`, the `item.stopped` payload keys, and that `append` takes the item as `--item`. No behaviour changes.
 - **`query` and `ready` show each item's spec version and can filter on it.** Each `--json` row gains `spec_version`: the version of the item's current spec, an integer, or `null` when it has no spec. The key is an addition to the JSON envelope: every existing key keeps its name and value. Both verbs take `--has-spec` and `--missing-spec`, which refuse each other (exit 2) and are applied before the row cap, so `--limit` and `truncated` count matching rows. `ready` still means open and unblocked, expired leases included; a filter only narrows its list. Without a flag the text output is unchanged. No migration.
 
-**Upgrading from 0.7.0.** A database or export holding a `loop.reclaimed` event is refused by 0.7.0 and earlier: `verify` stops with `unknown-kind:loop.reclaimed`. Upgrade every copy of the ledger that reads the database (a vendored copy and the `ledger-hooks` plugin included) before anything writes a recovery. Nothing changes until one is written.
+**Upgrading from 0.7.0.** No schema migration. A database or export holding a `loop.reclaimed` event is refused by 0.7.0 and earlier: `verify` stops with `unknown-kind:loop.reclaimed`. Nothing writes one until a recovery runs. Every copy of the ledger that reads the live database must read 0.8.0 before any seat runs `reclaim-handoff` against the live ledger. The copies are the toolkit's vendored copy, the installed `ledger-hooks` plugin, and the `ledger` command installed with pipx or in a virtual environment. Move them in that order: the vendored copy first (a pin import in the toolkit), then the plugin (a live change with backup, dry run and rollback), then any installed command. Until every copy reads 0.8.0, no seat runs `reclaim-handoff` against the live ledger.
+
+Upgrade with `@v0.8.0`.
 
 ## 0.7.0 — 2026-11-22
 
