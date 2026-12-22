@@ -718,11 +718,19 @@ never merges two submissions.
 
 **`lint-quotes [--item ITEM]`** Re-check every election's quotes.
 
-**`decisions [--item ITEM] [--tag TYPE:ID] [--standing lean|settled|superseded] [--limit N]`**
+**`decisions [--item ITEM] [--tag TYPE:ID] [--standing lean|settled|superseded] [--since DATE] [--until DATE] [--limit N | --all] [--newest-first]`**
 List decision records (`decision.recorded` events) with their current
 standing. It does not list elections: an election (`decision.elected`) is on
 its item's card, under Decisions, and `search` and `events --kind
-decision.elected` find it. With nothing to list it exits 1.
+decision.elected` find it. Oldest first by default; `--newest-first` reverses
+that order before applying the limit. At most 50 records unless `--limit N`
+says otherwise; `--all` removes the cap and cannot be combined with `--limit`.
+`--since` and `--until` filter on the decision's own `recorded_at`, not its
+item's newest event, with the same date forms and refusals as `events`
+(inclusive; a bare `--until` date keeps the whole day). Filters combine with
+AND. JSON carries `{decisions, limit, truncated}`, with `limit: null` under
+`--all`. When truncated, text output adds one closing line naming the limit
+and `--limit N` / `--all` to show more. With nothing to list it exits 1.
 
 ## Reading verbs
 
