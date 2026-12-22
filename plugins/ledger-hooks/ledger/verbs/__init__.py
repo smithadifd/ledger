@@ -82,8 +82,10 @@ class Verb:
     # argument (3.12 fills it), so the CLI hands the leftovers to this one.
     late_positional: str | None = None
     # False for a verb that reads no database: the CLI runs it without --db
-    # or LEDGER_DB, reads no session model record, and its Context.db is the
-    # path given, or empty.
+    # or LEDGER_DB and opens no database, and its Context.db is the path
+    # given, or empty. With no database path no session model record is
+    # read; with --db or LEDGER_DB set, the CLI reads the session's model
+    # record beside the database, as for every other verb.
     needs_db: bool = True
 
 
