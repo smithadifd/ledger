@@ -44,6 +44,13 @@ LOOP_RECLAIM_AUTHORITIES = ("operator", "successor")
 # token of the hand-off's controller shape (letters, digits, ".", "_" and
 # "-", starting with a letter or digit, 1 to 64 characters).
 LOOP_RECLAIM_SUCCESSOR = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}@[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
+# The close of a loop-managed item whose work will never merge: a
+# loop.closed of payload version 2, which only ledger.loop.abandon_item
+# writes (the dedicated ``ledger abandon-item`` verb calls it). It names no
+# merge: its outcome is always abandoned, with who declared it and one line
+# of evidence. Version 1, the close after a finished merge, is unchanged.
+LOOP_ABANDON_VERSION = 2
+LOOP_ABANDON_OUTCOME = "abandoned"
 # A decision's standing is a position, never a ticket status: these values
 # share nothing with ITEM_STATUSES, and only decision events carry them.
 STANDINGS = ("lean", "settled", "superseded")
@@ -658,6 +665,17 @@ SCHEMAS: dict[tuple[str, int], dict[str, Any]] = {
             "outcome": {"type": "string", "min_len": 1},
             "source": _SOURCE,
         },
+    },
+    # An abandoned item's close (ledger.loop.abandon_item): exactly these
+    # keys, and never a merge id, so no reader can take it for a merge.
+    ("loop.closed", LOOP_ABANDON_VERSION): {
+        "item_id": "required",
+        "required": {
+            "outcome": {"enum": (LOOP_ABANDON_OUTCOME,)},
+            "declared_by": _REF,
+            "evidence": _REF,
+        },
+        "optional": {},
     },
     # One decision with its provenance. Settling or superseding it later is a
     # decision.standing event that names this one; nothing is rewritten.

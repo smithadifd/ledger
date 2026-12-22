@@ -11,6 +11,7 @@ follows static imports only, reads every verb the CLI can load.
 """
 from __future__ import annotations
 
+from ledger.verbs import abandon_item
 from ledger.verbs import append
 from ledger.verbs import append_many
 from ledger.verbs import ask_display
@@ -53,6 +54,7 @@ from ledger.verbs import state
 from ledger.verbs import verify
 
 MODULES = (
+    abandon_item,
     append,
     append_many,
     ask_display,
