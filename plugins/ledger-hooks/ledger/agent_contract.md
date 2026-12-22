@@ -53,6 +53,11 @@ a hand-made append script. Two events have no verb of their own and go
 through one plain `ledger append` command each: `decision.asked` (the
 question you put to the person) and `item.stopped` (see the close rule).
 `append` takes the item as `--item ITEM`, never as a bare word.
+Before an `append`, run `ledger kinds KIND`: it prints the kind's payload
+keys (required or optional), their allowed values and limits, and one
+example payload, all read from the validator's own tables; `ledger kinds`
+lists the kinds and marks the ones `append` refuses as reserved. It opens
+no database.
 Never write the person's words yourself: the harness captures them.
 
 To write several events on one item, all or none, use

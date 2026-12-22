@@ -206,14 +206,14 @@ def _run(
     args = _take_late_positionals(parser, args, extras)
     json_mode = bool(getattr(args, "json", False) or json_mode)
     db = args.db or _env("LEDGER_DB")
-    if not db:
-        raise UsageError("pass --db or set LEDGER_DB")
     verb: Verb = args._verb
+    if not db and verb.needs_db:
+        raise UsageError("pass --db or set LEDGER_DB")
     operator = _env("LEDGER_OPERATOR")
     agent = _env("LEDGER_AGENT")
     session = _env("LEDGER_SESSION")
     ctx = Context(
-        db=db,
+        db=db or "",
         json_mode=json_mode,
         actor=compose_actor(operator, agent),
         operator=operator,
@@ -221,7 +221,9 @@ def _run(
         harness=_env("LEDGER_HARNESS"),
         # The session's own model record beside the database wins over
         # LEDGER_MODEL (ledger/session_model.py). Resolved once, so one
-        # invocation stamps one model on every event it writes.
+        # invocation stamps one model on every event it writes. A verb that
+        # needs no database may run with db None: resolve_model then reads no
+        # record and returns LEDGER_MODEL, and nothing opens a database.
         model=resolve_model(db, session, _env("LEDGER_MODEL")),
         session=session,
         roadmap_parser=roadmap_parser,

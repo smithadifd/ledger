@@ -539,6 +539,28 @@ reserved for `capture` and refused (`reserved-capture-channel`), here and in
 `append-many` and the library; a `picker` field in an `utterance.captured`
 payload is refused on any channel but `hook:picker`.
 
+**`kinds [KIND]`** Print what an event kind's payload takes, before an
+`append`. With no `KIND`, list every event kind the schema knows, one per
+line; a kind `append` and `append-many` refuse is followed by a tab and
+`reserved: not writable through append`. With a `KIND`, spelled exactly as
+the list prints it, print each of its payload versions: whether `--item`
+is required, optional or refused; each payload key, required or optional,
+with its type, its allowed values, its length or value limits, its pattern
+and the string rules it carries (nested keys indented under their key);
+the key groups (`together`, `exactly one of`); the rules across keys,
+printed as the validator's own description of them; and one example
+payload that validates. Everything is read from the tables the validator
+uses (`ledger/schema.py`), so the print cannot drift from what `append`
+accepts. `--json` returns the same as data: `{kinds: [{kind, append,
+payload_versions}]}` for the list, `{kind, append, versions}` for one kind.
+A name the list does not hold exactly is refused `unknown-kind:NAME`
+(exit 3) and prints no example. Rules the store applies on the write path
+outside the payload schema are not printed: the guards that read the
+database (decision standing, `child-of` links, the system claim, a
+loop-managed item's transitions), the reserved note prefixes, the capture
+channels and the picker's displayed-text rule. The verb never opens a
+database and needs no `--db` or `LEDGER_DB`.
+
 **Retrying with a key.** `append`, `pick`, `note`, `link` and `elect` take
 `--idempotency-key K`. Without it every call writes a fresh event. With it:
 no earlier event under `K` means the call writes; an earlier event with the

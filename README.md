@@ -617,6 +617,7 @@ captured and `pick` refuses (`capture_missing`).
 | `card` | render a bounded resume card for an item | no |
 | `resume` | list each open item's newest stop and the command that continues it; `--brief` adds the agent contract's short form | no |
 | `contract` | print the full agent contract from the installed package; never opens the database | no |
+| `kinds` | list the event kinds, marking the ones `append` refuses, or print one kind's payload keys, allowed values, limits and an example, read from the validator's tables; needs no database | no |
 | `decisions` | list decision records (`decision.recorded`) with their current standing; it does not list elections, which are on the item's `card` under Decisions and found by `search` | no |
 | `entities` | render the entity registry as markdown tables or JSON, naming the ledger revision | no |
 | `context` | print a bounded orientation pack for an item or initiative and its linked items | no |
