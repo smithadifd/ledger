@@ -63,7 +63,7 @@ prints a stack trace.
 |----------|---------|
 | `LEDGER_DB` | database path when `--db` is not given; there is no default, and the supported location is `~/.local/share/ledger/<system>.db` |
 | `LEDGER_HARNESS` | what is writing (a shell, a scheduled job, an agent runtime); every write verb refuses without it and suggests `LEDGER_HARNESS=claude-code` |
-| `LEDGER_PROG` | command prefix printed by `resume` and `card`; otherwise a module run uses `python3 -m ledger` and other runs use the basename of `argv[0]` |
+| `LEDGER_PROG` | command prefix printed by `resume` and `card`; otherwise a module run uses the running interpreter's shell-quoted absolute path followed by `-m ledger`, and other runs use the basename of `argv[0]` |
 | `LEDGER_OPERATOR` | the person on whose behalf the write happens |
 | `LEDGER_AGENT` | the process writing; the actor is `<operator>/<agent>` when both are set |
 | `LEDGER_MODEL`, `LEDGER_SESSION` | optional attribution stamped on each event |
