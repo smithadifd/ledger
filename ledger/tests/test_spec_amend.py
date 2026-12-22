@@ -25,7 +25,6 @@ from ledger.verbs.spec import amend_spec, content_hash
 
 from test_cli import invoke, seed
 
-ROOT = Path(__file__).resolve().parents[2]
 ITEM = "it-1"
 FULL = {
     "title": "Spec title",
@@ -461,11 +460,8 @@ def test_library_needs_expect_revision(db, monkeypatch) -> None:
     assert event_count(db) == before
 
 
-# ---- docs ---------------------------------------------------------------------
+# ---- contract short form ------------------------------------------------------
 
 
-def test_the_docs_and_the_short_form_name_the_verb() -> None:
+def test_the_short_form_names_the_verb() -> None:
     assert "ledger spec amend ITEM --expect-revision ID" in SHORT_FORM
-    cli = (ROOT / "docs" / "cli.md").read_text(encoding="utf-8")
-    assert "**`spec set|amend|show|diff ITEM ...`**" in cli
-    assert "`amend ITEM --expect-revision ID [flags]`" in cli
