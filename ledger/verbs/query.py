@@ -105,13 +105,13 @@ def run(args, ctx: Context) -> Result:
         matched = []
         moment = lease.now()
         with _read_snapshot(lg):
-            rows = lg.items_with_revision()
-            # --item reads that one item's lease, not every claim's.
-            leases = lease_rows(lg, item_id=args.item or None)
-            specs = spec_by_item(lg.events(kind="item.spec"))
+            # --item reads that one item's row, lease and specs in SQL, not
+            # every item's and every claim's.
+            only = args.item or None
+            rows = lg.items_with_revision(item_id=only)
+            leases = lease_rows(lg, item_id=only)
+            specs = spec_by_item(lg.events(item_id=only, kind="item.spec"))
         for row in rows:
-            if args.item and row["item_id"] != args.item:
-                continue
             # The status a reader acts on: an expired claim reads open.
             held = leases.get(row["item_id"])
             item = read_item(item_dict(row, specs), held, at=moment)

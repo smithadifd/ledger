@@ -351,12 +351,13 @@ def resolve_limit(value: int | None) -> int:
 
 
 def require_item(lg: Ledger, item_id: str) -> dict[str, Any]:
-    for row in lg.items():
-        if row["item_id"] == item_id:
-            return item_dict(
-                row, spec_by_item(lg.events(item_id=item_id, kind="item.spec"))
-            )
-    raise CliError(f"item not found: {item_id}", code="not_found", exit_code=EXIT_NOT_FOUND)
+    # One item's row (v_items WHERE item_id = ?), not every item's.
+    row = lg.item(item_id)
+    if row is None:
+        raise CliError(
+            f"item not found: {item_id}", code="not_found", exit_code=EXIT_NOT_FOUND
+        )
+    return item_dict(row, spec_by_item(lg.events(item_id=item_id, kind="item.spec")))
 
 
 def lease_rows(lg: Ledger, *, item_id: str | None = None) -> dict[str, dict[str, Any]]:
