@@ -9,6 +9,8 @@ Not yet released.
 
 **Upgrading from 0.8.0.** `restore` in 0.8.0 and earlier refuses an export that holds a settled `decision.recorded` citing a prompt capture (`restore refuses event N (decision.recorded): source-event-other-item:M`), so upgrade every copy that restores before a record cites a capture.
 
+**Upgrading from 0.8.x.** A database or export holding an abandoned item's `loop.closed` (payload version 2) is refused by 0.8.1 and earlier: `verify` and `restore --accept-loop-events` stop with `unknown-version:loop.closed:2`. Nothing changes until someone runs `abandon-item`.
+
 ## 0.8.1 — 2026-12-22
 
 A patch release: the credential scan writes the five Slack token prefixes in its prefix table in pieces, so a secret scan of a vendored copy no longer flags the table as a token. No new verb, flag, hook or event kind, and no schema migration.
