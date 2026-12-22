@@ -1,8 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.8.1 — 2026-12-22
+
+A patch release: the credential scan writes the five Slack token prefixes in its prefix table in pieces, so a secret scan of a vendored copy no longer flags the table as a token. No new verb, flag, hook or event kind, and no schema migration.
 
 - **The credential scan's prefix table holds no whole Slack token prefix.** `ledger/credscan.py` now writes the five Slack prefixes in the table `admits` reads in pieces, the way it already wrote its one placeholder, so a secret scan of a vendored copy that matches a bare Slack prefix does not flag the table as a token. The prefixes, the shapes found and what `admits` allows are unchanged.
+
+Why this release exists: 0.8.0's credential scan listed the five Slack token prefixes as whole literals in its own prefix table, and a downstream repository's public secret scan of a vendored copy flagged the table as a token. The strings are the detector's prefix list, not a secret; they are now written in pieces the way the file already writes its placeholder, and the prefixes and what the scan finds are unchanged.
+
+**Upgrading from 0.7.0 or 0.8.0.** No schema migration. A database or export holding a `loop.reclaimed` event is refused by 0.7.0 and earlier: `verify` stops with `unknown-kind:loop.reclaimed`. Nothing writes one until a recovery runs. Every copy of the ledger that reads the live database must read 0.8.0 or later before any seat runs `reclaim-handoff` against the live ledger; the copies and their order are as in the 0.8.0 notes: the toolkit's vendored copy first, then the installed `ledger-hooks` plugin, then the `ledger` command installed with pipx or in a virtual environment. Until every copy reads 0.8.0 or later, no seat runs `reclaim-handoff` against the live ledger. A copy that vendors the ledger and runs a secret scan over it should take 0.8.1, not 0.8.0.
+
+Upgrade with `@v0.8.1`.
 
 ## 0.8.0 — 2026-12-22
 
