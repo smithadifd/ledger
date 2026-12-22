@@ -1546,19 +1546,24 @@ class Ledger:
     def items(self) -> list[dict[str, Any]]:
         return [dict(row) for row in self._conn.execute("SELECT * FROM v_items")]
 
-    def items_with_revision(self) -> list[dict[str, Any]]:
+    def items_with_revision(self, *, item_id: str | None = None) -> list[dict[str, Any]]:
         """Like ``items()``, plus ``revision``: the id of each item's newest event.
+        With ``item_id``, only that item's row (an empty list when it does not
+        exist), filtered in SQL so a read about one item does not project every
+        item.
 
         One statement, so the projection and the revision come from the same
         snapshot; two reads could straddle a concurrent append.
         """
-        return [
-            dict(row)
-            for row in self._conn.execute(
-                "SELECT v.*, (SELECT MAX(e.id) FROM events e "
-                "WHERE e.item_id = v.item_id) AS revision FROM v_items v"
-            )
-        ]
+        sql = (
+            "SELECT v.*, (SELECT MAX(e.id) FROM events e "
+            "WHERE e.item_id = v.item_id) AS revision FROM v_items v"
+        )
+        if item_id is None:
+            cursor = self._conn.execute(sql)
+        else:
+            cursor = self._conn.execute(sql + " WHERE v.item_id = ?", (item_id,))
+        return [dict(row) for row in cursor]
 
     def event_by_key(self, idempotency_key: str) -> Event | None:
         """Return the event stored under ``idempotency_key``, or ``None``."""
