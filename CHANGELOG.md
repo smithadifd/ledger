@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Not yet released.
+
+- **A settled decision record can cite the harness's capture of the person's words.** A `decision.recorded` with standing `settled` was refused `source-event-other-item:N` when its `source_event_id` named the capture of the person's typed prompt, because a capture has no item; the workaround was to append a copy of the person's words on the item, which the contract forbids. The guard now accepts a source with no item when it is an `utterance.captured` on `hook:prompt` (which only `ledger capture` writes), its body was stored (no `omitted_bytes`), and the record's `verbatim` is a non-blank, exact substring of its text, the rule `elect` applies to a quote. Every other source with no item stays refused with the same reason: a picker capture (`hook:picker`), whose text holds the question the agent displayed as well as the choice, so words in it need not be the person's (a picker choice is recorded as an election); an utterance with no item appended by hand; a capture whose body was left out; and a `verbatim` that is not in the text. `decision.standing` is unchanged: it has no field for the words, so it cites an election. Restore runs the same guard. The contract page says how to reach the record from the refusal (`elect --quote-ref`, then cite the election), that this is also the route for a picker choice, that `elect` refuses a capture whose body was left out (`pointer_utterance`), and gives the accepted form. No migration, and no event is rewritten; copies already made stay valid.
+
+**Upgrading from 0.8.0.** `restore` in 0.8.0 and earlier refuses an export that holds a settled `decision.recorded` citing a prompt capture (`restore refuses event N (decision.recorded): source-event-other-item:M`), so upgrade every copy that restores before a record cites a capture.
+
 ## 0.8.1 — 2026-12-22
 
 A patch release: the credential scan writes the five Slack token prefixes in its prefix table in pieces, so a secret scan of a vendored copy no longer flags the table as a token. No new verb, flag, hook or event kind, and no schema migration.
