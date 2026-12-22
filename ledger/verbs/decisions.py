@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from ledger.search import in_window
 from ledger.verbs import (
+    EMPTY_RESULT_HELP,
     EXIT_NOT_FOUND,
     CliError,
     Context,
@@ -22,6 +23,7 @@ from ledger.verbs.search import UNTIL_HELP, when_option
 
 
 def add_arguments(parser) -> None:
+    parser.epilog = EMPTY_RESULT_HELP
     parser.add_argument("--item", help="decisions recorded on this item")
     parser.add_argument("--tag", help="decisions carrying TYPE:ID, from any item")
     parser.add_argument("--standing", choices=("lean", "settled", "superseded"))

@@ -596,6 +596,7 @@ captured and `pick` refuses (`capture_missing`).
 | `state` | set an item's status (`open`, `claimed`, `blocked`, `closed`), owner, claim or blocker | yes |
 | `claim` | lease an open or claimed item, optionally capped by `--capacity` and checked with `--expect-revision ID\|none`; `--claim` defaults the owner to that name | yes |
 | `reclaim-handoff` | move a dead session hand-off's claim to a named successor on an explicit `--declare-seat-lost` with its authority and evidence; refused while a ticket pass on the item may be live | yes |
+| `abandon-item` | close a loop-managed item whose work will never merge, on an explicit `--declare-abandoned` with who declared it and one line of evidence; it records no merge and settles no decision | yes |
 | `claim-system` | claim this database for a system such as `work` or `home`; the same name again writes no event, but opening the database for writing applies any pending migration (an older copy then refuses the file); another name is refused | yes |
 | `link` | link an item to a PR, branch, session, URL or another item; `duplicate-of` also closes it | yes |
 | `append` | append a validated event of any non-reserved kind | yes |
@@ -702,14 +703,14 @@ This is step 3 of the [install](#install), after the command and the
 environment, because the hooks need both. Install it from Claude Code:
 
 ```sh
-claude plugin marketplace add https://github.com/smithadifd/ledger.git#v0.7.0
+claude plugin marketplace add https://github.com/smithadifd/ledger.git#v0.8.1
 claude plugin install ledger-hooks@ledger-plugins
 ```
 
-The `#v0.7.0` suffix pins the plugin to that release. An add without the
+The `#v0.8.1` suffix pins the plugin to that release. An add without the
 suffix follows the repository's main branch, which can carry plugin changes
 that no release has shipped. After a later release, put that release's tag
-where `v0.7.0` is.
+where `v0.8.1` is.
 
 The install command may end by saying that 3 userConfig options are not yet
 set. They are the plugin options `ledger_db`, `ledger_operator` and
@@ -717,7 +718,7 @@ set. They are the plugin options `ledger_db`, `ledger_operator` and
 block, as [step 2](#2-set-the-environment) sets them, the options need no
 value, and there is nothing more to do.
 
-With v0.7.0, the version pinned above, the plugin's `bin/ledger` puts
+With v0.8.1, the version pinned above, the plugin's `bin/ledger` puts
 `ledger` on the PATH of a Claude Code session that has the plugin enabled.
 That command is for the session only; in a terminal, install with pipx as in
 [step 1](#1-install-the-ledger-command). Each hook runs the plugin's own

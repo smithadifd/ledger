@@ -17,6 +17,7 @@ the revision check, when given, applies to the first new event.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from typing import Any
@@ -47,8 +48,31 @@ OPTIONAL_FIELDS = (
 ALLOWED_FIELDS = REQUIRED_FIELDS + OPTIONAL_FIELDS
 
 
+EPILOG = """\
+The events are read from standard input as one JSON array of objects, written
+in order for ITEM, all or none. The keys of each object:
+
+  kind              required; the event kind, a string
+  payload           required; the event's payload, a JSON object
+  idempotency_key   optional string; a retry under a stored key writes nothing
+  payload_version   optional integer (default 1)
+  channel           optional string
+  provenance_class  optional string
+  item_id           optional string; must equal ITEM
+
+Any other key, or an empty array, is refused (exit 2) and nothing is written.
+
+example:
+  echo '[{"kind": "item.note", "payload": {"text": "decided: A because B"}},
+    {"kind": "item.stopped", "payload": {"point": "A is in", "phase": "build"}}]' |
+    ledger append-many it-1a2b3c4d5e6f
+"""
+
+
 def add_arguments(parser) -> None:
-    parser.add_argument("item")
+    parser.epilog = EPILOG
+    parser.formatter_class = argparse.RawDescriptionHelpFormatter
+    parser.add_argument("item", help="the item every event is appended to")
     add_expect_revision_argument(parser)
 
 
