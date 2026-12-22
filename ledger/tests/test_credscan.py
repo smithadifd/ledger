@@ -300,3 +300,52 @@ def test_a_listed_private_key_header_is_still_found(monkeypatch):
 def test_scan_takes_the_bytes_and_nothing_else():
     parameters = list(inspect.signature(credscan.scan).parameters)
     assert parameters == ["data"]
+
+
+# The five Slack prefixes, assembled here in pieces and independently of the
+# scanner's table, so a change to the table is seen.
+SLACK_PREFIXES = tuple(
+    b"xo" + b"x" + letter + b"-" for letter in (b"a", b"b", b"p", b"r", b"s")
+)
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        b"xo" + b"xb-" + b"2345678901" + b"-" + b"3456789012" + b"-" + b"AbCdEfGhIjKlMnOpQrStUvWx",
+        b"xo" + b"xp-" + b"2345678901" + b"-" + b"3456789012" + b"-" + b"4567890123"
+        + b"-" + b"0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+    ],
+    ids=["bot", "user"],
+)
+def test_real_shaped_slack_bot_and_user_tokens_are_found(token):
+    data = wrap(token)
+    assert credscan.scan(data) == (credscan.Hit("slack-token", data.index(token)),)
+
+
+@pytest.mark.parametrize("prefix", SLACK_PREFIXES, ids=lambda p: p.decode())
+def test_a_repeated_byte_run_after_each_slack_prefix_is_admitted(prefix):
+    admitted = credscan.admits(prefix + b"a" * 10)
+    assert admitted is True
+
+
+@pytest.mark.parametrize("prefix", SLACK_PREFIXES, ids=lambda p: p.decode())
+def test_a_run_after_a_slack_prefix_removed_from_the_table_is_not_admitted(
+    prefix, monkeypatch
+):
+    kept = tuple(p for p in credscan._PREFIXES["slack-token"] if p != prefix)
+    monkeypatch.setitem(credscan._PREFIXES, "slack-token", kept)
+    admitted = credscan.admits(prefix + b"a" * 10)
+    assert admitted is False
+
+
+def test_the_prefix_table_holds_the_same_prefixes():
+    assert credscan._PREFIXES == {
+        "github-token": (
+            b"gh" + b"p_", b"gh" + b"o_", b"gh" + b"u_", b"gh" + b"s_", b"gh" + b"r_",
+            b"git" + b"hub_pat_",
+        ),
+        "aws-access-key": (b"AK" + b"IA", b"AS" + b"IA"),
+        "openai-key": (b"s" + b"k-",),
+        "slack-token": SLACK_PREFIXES,
+    }
