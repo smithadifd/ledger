@@ -98,6 +98,18 @@ def test_the_filters_refuse_each_other(db, monkeypatch, verb, flags) -> None:
 
 
 @pytest.mark.parametrize("verb", VERBS)
+def test_a_filter_that_matches_nothing_is_an_empty_result(tmp_path, monkeypatch, verb) -> None:
+    """The help's empty-result rule holds when a filter drops every row."""
+    path = str(tmp_path / "ledger.db")
+    seed(monkeypatch, path, "it-1")
+    assert ids(read(monkeypatch, path, verb)) == {"it-1"}
+    code, out, _err = invoke(monkeypatch, ["--json", "--db", path, verb, "--has-spec"])
+    body = json.loads(out)
+    assert (code, body["ok"], body["data"]) == (1, False, None)
+    assert body["error"]["code"] == "empty"
+
+
+@pytest.mark.parametrize("verb", VERBS)
 def test_text_output_shows_no_spec_version(db, monkeypatch, verb) -> None:
     code, out, err = invoke(monkeypatch, ["--db", db, verb])
     assert code == 0, err
