@@ -297,7 +297,7 @@ When a long card cuts the section, its marker names `ledger query
 --parent=ANCHOR --all`, which lists every child the anchor has when you run it.
 `--idempotency-key K` makes a retry safe (see Retrying with a key below).
 
-**`spec set|show|diff ITEM ...`** An item's spec is its versioned content:
+**`spec set|amend|show|diff ITEM ...`** An item's spec is its versioned content:
 `--title`, `--body` or `--body-file`, `--acceptance`, `--size` (`S`, `M`,
 `L`) and `--merge-class` (`MC-0` to `MC-4`, a risk class the ledger stores
 but does not interpret). `set` appends version N+1 only when the content hash
@@ -307,8 +307,8 @@ content with the same source (or with no `--source`) again reports
 it over the same content writes a new version with the same content and the new
 source, and moving it back is another change. `--source-rev` is not compared. `show [--version N]`
 prints a version; `diff ITEM [FROM [TO]]` prints the change field by field.
-`set` is a write and needs `LEDGER_HARNESS`; `show` and `diff` are reads and
-do not.
+`set` and `amend` are writes and need `LEDGER_HARNESS`; `show` and `diff`
+are reads and do not.
 `set` needs one of `--body` or `--body-file`, and `--acceptance` takes one
 value, so several acceptance bullets are one value with a newline between
 them. From bash or zsh, `$'...'` writes the newline; from any POSIX shell,
@@ -330,6 +330,26 @@ same write transaction as the compare, after the not-found check (a missing
 item still exits 1) and before the unchanged compare: a stale value exits 5
 (`stale_revision`) and writes nothing, even when the content and source are
 unchanged. `none` never matches, since every item has its creation event.
+
+`amend ITEM --expect-revision ID [flags]` writes the next complete version
+from only the fields it names, with the flags `set` takes. A given flag
+replaces its field, an omitted flag carries the current version's value, and
+an empty value clears an optional field (`--acceptance ""`, `--size ""`,
+`--merge-class ""`, `--source ""`, `--source-rev ""`); `--title` and the body
+cannot be cleared, and `set` refuses an empty `--size` or `--merge-class`.
+`--expect-revision` is required and checked as `set` checks it, in the same
+write transaction that reads the current spec. The new version is a full
+`item.spec` from the writer `set` uses, so the content hash, the item-text
+refusals and the `unchanged` no-op are the same; the source compares exactly,
+so clearing it writes a version, and `--source-rev` alone is not compared, as
+in `set`. There is no delta event: `spec diff` shows what moved. An item with
+no spec is refused `no_spec_use_set` (exit 1); write its first version with
+`set`.
+
+```sh
+ledger spec amend demo-1 --expect-revision 42 --size L
+ledger spec amend demo-1 --expect-revision 43 --acceptance ""
+```
 A claim stamps the spec version it was made against, and the card shows
 `spec moved: vN → vM` when the spec's content changed under a claim. A version
 written only to move the source leaves the content hash as it was and prints
