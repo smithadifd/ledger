@@ -269,9 +269,17 @@ CITED_GRANT_ID = "grant:review-round-past-cap"
 _INT_MAX = 2**63 - 1  # SQLite integer ceiling
 _EVENT_ID = {"type": "integer", "min": 1, "max": _INT_MAX}
 # owner/repo, lowercase only: ledger link's character set casefolded. An
-# uppercase letter is refused, never folded.
+# uppercase letter is refused, never folded. Verify, export and restore read
+# stored receipts and grant cites with this rule.
 _RECEIPT_REPO = {"type": "string", "max_len": 200, "pattern": r"[a-z0-9_.-]+/[a-z0-9_.-]+",
                  "example": "owner/repo"}
+# Where a receipt, a grant cite or a loop pr link is written, an uppercase
+# letter or a segment made only of dots is refused, never folded
+# (check_new_receipt_repo). A row stored before the dot rule still reads.
+_NEW_RECEIPT_REPO = {
+    **_RECEIPT_REPO,
+    "pattern": r"(?!\.+/)[a-z0-9_.-]+/(?!\.+\Z)[a-z0-9_.-]+",
+}
 _RECEIPT_COMMIT = {"type": "string", "pattern": r"[0-9a-f]{40}", "example": _EXAMPLE_COMMIT}
 # One token: a lane, a family or a tier. The ledger holds no list of either.
 _RECEIPT_TOKEN = {"type": "string", "min_len": 1, "max_len": 64,
@@ -293,6 +301,28 @@ _IMPORTED_FROM = {
     },
     "optional": {},
 }
+
+
+def _receipt_pr_number(number: str) -> int | None:
+    """Read a canonical positive ASCII decimal under the receipt pr rule.
+
+    Callers check the target's grammar first. Bound the text before int()
+    so even a stored number beyond Python's conversion limit is harmless.
+    """
+    maximum = str(_EVENT_ID["max"])
+    if len(number) > len(maximum) or (len(number) == len(maximum) and number > maximum):
+        return None
+    return int(number)
+
+
+def check_new_receipt_repo(repo: Any) -> None:
+    """Write-time rule for the repo of a new receipt, grant cite or loop pr
+    link: ``_RECEIPT_REPO`` with no owner or repo segment made only of dots,
+    else ``bad-type:repo``. Not part of ``validate_payload``: verify, export
+    and restore re-validate rows written before this rule, and those must
+    still read."""
+    _check_field(repo, _NEW_RECEIPT_REPO, "repo")
+
 
 # Merge records carry a full PR URL; stored links may also use the short
 # form, resolved by receipts.pr_item. Keys use casefolded repository names.

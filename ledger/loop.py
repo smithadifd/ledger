@@ -17,7 +17,6 @@ from . import lease
 from .receipts import _pull_request, pr_url
 from .schema import (
     _EVENT_ID,
-    _RECEIPT_REPO,
     LOOP_ABANDON_OUTCOME,
     LOOP_ABANDON_VERSION,
     LOOP_HAND_OFF_VERSION,
@@ -27,6 +26,7 @@ from .schema import (
     LOOP_RECLAIM_SUCCESSOR,
     ValidationError,
     _check_field,
+    check_new_receipt_repo,
     validate_payload,
 )
 from .store import Event, Ledger, _event_from_row, canonical_dumps, item_is_loop_managed
@@ -384,6 +384,10 @@ def take_item(
     nothing written: the refused seat is not set up to build the item, and
     the holder can still close it.
 
+    Closed and blocked items refuse as ``item_closed`` and ``item_blocked``;
+    any other status except open or claimed refuses as ``item_status``.
+    The status is read under the write lock and checked before either write.
+
     DESIGN: the loop's claim is a lease, exactly like a ``ledger claim``: it
     carries ``expires_at`` (``ttl_seconds`` from now, else the ledger's
     configured claim TTL; a bad config refuses the take, as it refuses
@@ -417,6 +421,14 @@ def take_item(
         conn = ledger._conn
         moment = lease.now()
         row = conn.execute("SELECT * FROM v_items WHERE item_id = ?", (item_id,)).fetchone()
+        if row is not None and row["status"] not in ("open", "claimed"):
+            status = row["status"]
+            code = (
+                "item_closed" if status == "closed"
+                else "item_blocked" if status == "blocked"
+                else "item_status"
+            )
+            raise lease.ClaimRefused(code, f"item cannot be claimed in status {status!r}")
         held = lease.current_lease(conn, item_id)
         prior = lease.takeover_holder(row, held, holder, moment)
         lease.guard_claim(row, held, holder, moment, prior)
@@ -767,7 +779,7 @@ def link_pull_request(
     """
     if type(holder) is not str or not holder:
         raise ValidationError("loop-pr-link-needs-holder")
-    _check_field(repo, _RECEIPT_REPO, "repo")
+    check_new_receipt_repo(repo)
     _check_field(pr, _EVENT_ID, "pr")
     target = pr_url(repo, pr)
     wanted = _pull_request(target)
