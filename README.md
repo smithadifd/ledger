@@ -144,7 +144,11 @@ step checked before the next, follow [docs/start-here.md](docs/start-here.md).
 ### 1. Install the ledger command
 
 You need Python 3.11 or newer. Its `sqlite3` module must carry the JSON
-functions and FTS5, which the usual distributions do.
+functions and FTS5, which the usual distributions do. `python3 --version`
+prints the version of the `python3` on your `PATH`. The `/usr/bin/python3`
+that macOS ships can be older than 3.11; a newer Python comes from the
+installer on python.org or from Homebrew, and is then on your `PATH` under its
+own name as well, such as `python3.12`.
 
 Install with [pipx](https://pipx.pypa.io/), which puts `ledger` on your `PATH`
 in an environment of its own. There is no wrapper script to write and no
@@ -163,6 +167,13 @@ installs, is on your `PATH`; open a new terminal for the line to take effect.
 From then on pipx keeps each program it installs in a folder of its own
 (`pipx environment` lists them). Without Homebrew, follow
 [pipx's install page](https://pipx.pypa.io/stable/how-to/install-pipx.html).
+
+Both commands reach beyond the ledger's own files. `brew install pipx` writes
+into Homebrew's folders, which every account on the Mac shares and which belong
+to whichever account installed Homebrew, and `pipx ensurepath` edits your shell
+profile. To install without either, use the virtual environment below: it
+stays inside your home folder, in the one folder you make for it and pip's own
+download cache.
 
 Pick the release tag to install. This needs `git`, as the install does (on a
 Mac without it, macOS offers to install Apple's command line tools the first
@@ -199,6 +210,11 @@ python3.12 -m venv .venv
 .venv/bin/python -m pip install git+https://github.com/smithadifd/ledger@vX.Y.Z
 .venv/bin/ledger --version
 ```
+
+pip may also print a notice that a new release of pip is available. It does
+not affect the install, and you can ignore it. The same install line, with
+another tag, moves this environment to that tag later:
+[Upgrade](#upgrade) and [Roll back](#roll-back) show it.
 
 To work on the ledger itself, install from a clone into a virtual
 environment:
@@ -283,6 +299,15 @@ To move to a tag, install over the old one:
 pipx install --force git+https://github.com/smithadifd/ledger@vX.Y.Z
 ```
 
+With the virtual environment instead of pipx, install the new tag over the
+old one, from the folder that holds `.venv`:
+
+```sh
+cd ~/ledger-venv
+.venv/bin/python -m pip install git+https://github.com/smithadifd/ledger@vX.Y.Z
+.venv/bin/ledger --version
+```
+
 An upgrade needs no other step: there is no wrapper to edit and no `PATH`
 change. Check the result:
 
@@ -291,14 +316,63 @@ ledger --version
 ledger doctor
 ```
 
+With the virtual environment, reach its command by its full path instead:
+
+```sh
+~/ledger-venv/.venv/bin/ledger --version
+~/ledger-venv/.venv/bin/ledger doctor
+```
+
 `ledger --version` prints the installed version. `ledger doctor` reads the
 database that `--db` or `LEDGER_DB` names and exits 0 when it opens. Your
-database is not touched by the upgrade itself; the next write applies any
-migration it lacks ([docs/migrations.md](docs/migrations.md)).
+database is not touched by the upgrade itself; opening it afterwards applies
+any migration it lacks ([docs/migrations.md](docs/migrations.md)), on a read
+such as `ledger verify` as well as on a write. `ledger doctor` does not apply
+migrations.
 
 Moving across many releases at once, from 0.1.8 or older? Read
 [docs/upgrading.md](docs/upgrading.md) first: it lists the four changes
 that can stop a machine and the check to run for each.
+
+## Roll back
+
+To go back to an older release, install its tag the way you moved forward,
+with the older tag where `vX.Y.Z` is:
+
+```sh
+pipx install --force git+https://github.com/smithadifd/ledger@vX.Y.Z
+```
+
+In the virtual environment, run its install line from the folder that holds
+`.venv`, with the older tag:
+
+```sh
+cd ~/ledger-venv
+.venv/bin/python -m pip install git+https://github.com/smithadifd/ledger@vX.Y.Z
+```
+
+Then check it with `ledger --version`, `ledger doctor` and `ledger verify`.
+With the virtual environment, run each `ledger` command in this section as
+`~/ledger-venv/.venv/bin/ledger`.
+
+Whether the older release can work with your database depends first on its
+schema. Opening the database with a newer release applies that release's
+migrations, on a read such as `ledger verify` or `ledger card` as well as on a
+write (`ledger doctor` does not apply them). A ledger refuses, on every path, a
+database written by a newer schema than its own (`database was written by a
+newer schema`). So a rollback across a migration is refused.
+
+The same schema does not guarantee that a rollback works: a newer release can
+write event kinds or payloads that an older one does not know. For example,
+v0.5.0 has the same migrations as v0.7.0, but its `ledger verify` refuses a
+database that holds a `review.receipt` event ([CHANGELOG.md](CHANGELOG.md),
+0.6.0). `ledger doctor` does not check the events, so run `ledger verify` too.
+
+`ledger doctor` prints the `schema_version` the database is at: note it before
+an upgrade and compare it after your first `ledger verify` or write with the new
+release. If you may want to go back, take a `ledger backup --to FILE` before you
+upgrade: the older release can open that copy, but it holds none of the events
+written after it.
 
 ## Uninstall
 
@@ -329,6 +403,10 @@ touches your database.
    `pipx ensurepath` also added a line to your shell profile that puts
    `~/.local/bin` on your `PATH`. Delete it if you removed pipx and nothing
    else you run lives there.
+
+   With the virtual environment instead, delete its folder (`~/ledger-venv`
+   in the example above), and take `~/ledger-venv/.venv/bin` off your `PATH`
+   if you put it there. Nothing else was installed.
 
 The database folder, `~/.local/share/ledger`, is data and not part of the
 install: the steps above leave it, and it stays until you delete it yourself.
@@ -518,6 +596,7 @@ captured and `pick` refuses (`capture_missing`).
 | `state` | set an item's status (`open`, `claimed`, `blocked`, `closed`), owner, claim or blocker | yes |
 | `claim` | lease an open or claimed item, optionally capped by `--capacity` and checked with `--expect-revision ID\|none`; `--claim` defaults the owner to that name | yes |
 | `reclaim-handoff` | move a dead session hand-off's claim to a named successor on an explicit `--declare-seat-lost` with its authority and evidence; refused while a ticket pass on the item may be live | yes |
+| `abandon-item` | close a loop-managed item whose work will never merge, on an explicit `--declare-abandoned` with who declared it and one line of evidence; it records no merge and settles no decision | yes |
 | `claim-system` | claim this database for a system such as `work` or `home`; the same name again writes no event, but opening the database for writing applies any pending migration (an older copy then refuses the file); another name is refused | yes |
 | `link` | link an item to a PR, branch, session, URL or another item; `duplicate-of` also closes it | yes |
 | `append` | append a validated event of any non-reserved kind | yes |
@@ -538,6 +617,7 @@ captured and `pick` refuses (`capture_missing`).
 | `card` | render a bounded resume card for an item | no |
 | `resume` | list each open item's newest stop and the command that continues it; `--brief` adds the agent contract's short form | no |
 | `contract` | print the full agent contract from the installed package; never opens the database | no |
+| `kinds` | list the event kinds, marking the ones `append` refuses, or print one kind's payload keys, allowed values, limits and an example, read from the validator's tables; needs no database | no |
 | `decisions` | list decision records (`decision.recorded`) with their current standing; it does not list elections, which are on the item's `card` under Decisions and found by `search` | no |
 | `entities` | render the entity registry as markdown tables or JSON, naming the ledger revision | no |
 | `context` | print a bounded orientation pack for an item or initiative and its linked items | no |
@@ -624,16 +704,22 @@ This is step 3 of the [install](#install), after the command and the
 environment, because the hooks need both. Install it from Claude Code:
 
 ```sh
-claude plugin marketplace add https://github.com/smithadifd/ledger.git#v0.7.0
+claude plugin marketplace add https://github.com/smithadifd/ledger.git#v0.8.1
 claude plugin install ledger-hooks@ledger-plugins
 ```
 
-The `#v0.7.0` suffix pins the plugin to that release. An add without the
+The `#v0.8.1` suffix pins the plugin to that release. An add without the
 suffix follows the repository's main branch, which can carry plugin changes
 that no release has shipped. After a later release, put that release's tag
-where `v0.7.0` is.
+where `v0.8.1` is.
 
-With v0.7.0, the version pinned above, the plugin's `bin/ledger` puts
+The install command may end by saying that 3 userConfig options are not yet
+set. They are the plugin options `ledger_db`, `ledger_operator` and
+`ledger_harness`, described below. With the three values in the settings `env`
+block, as [step 2](#2-set-the-environment) sets them, the options need no
+value, and there is nothing more to do.
+
+With v0.8.1, the version pinned above, the plugin's `bin/ledger` puts
 `ledger` on the PATH of a Claude Code session that has the plugin enabled.
 That command is for the session only; in a terminal, install with pipx as in
 [step 1](#1-install-the-ledger-command). Each hook runs the plugin's own
@@ -685,9 +771,11 @@ not prevent a forged capture. Without a rule that denies an agent
 `ledger capture`, a picker answer is only as trustworthy as the agent
 ([KNOWN-LIMITS.md](KNOWN-LIMITS.md)).
 
-The skills collection below also ships a session-start hook. With both
-installed, each session prints the brief twice and writes the same
-environment lines twice, which is harmless.
+The skills collection below declares no hooks from its tag v1.3.0 (its
+plugin 0.13.0) on. Its tag v1.2.0 (plugin 0.12.0) carried a session-start hook
+of its own: with that release installed beside this plugin, each session prints
+the brief twice and writes the same environment lines twice, which is
+harmless, and moving the skills plugin to a newer tag ends it.
 
 ## Working with agent skills
 

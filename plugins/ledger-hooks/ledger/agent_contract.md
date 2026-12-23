@@ -44,11 +44,34 @@ exists to prevent.
 `gate` or `guidance`, and refuses any other word. There is no `task`: use
 `ticket`.
 
+A loop-managed item refuses `ledger state ITEM --status closed`
+(`reserved-transition:loop-close`). When its work will never merge, close it
+with `ledger abandon-item ITEM --declare-abandoned --declared-by NAME --evidence REF`.
+
 Use the verbs `note`, `link`, `ask-display`, `pick` and `elect`. Never write
 a hand-made append script. Two events have no verb of their own and go
 through one plain `ledger append` command each: `decision.asked` (the
 question you put to the person) and `item.stopped` (see the close rule).
+`append` takes the item as `--item ITEM`, never as a bare word.
+Before an `append`, run `ledger kinds KIND`: it prints the kind's payload
+keys (required or optional), their allowed values and limits, and one
+example payload, all read from the validator's own tables; `ledger kinds`
+lists the kinds and marks the ones `append` refuses as reserved. It opens
+no database.
 Never write the person's words yourself: the harness captures them.
+
+To write several events on one item, all or none, use
+`ledger append-many ITEM`. It reads the events from standard input as one
+JSON array of objects. Each object takes `kind` and `payload` (a JSON
+object), both required, and may add `idempotency_key`, `payload_version`,
+`channel`, `provenance_class` and `item_id` (which must equal `ITEM`); any
+other key is refused:
+
+```sh
+echo '[{"kind": "item.note", "payload": {"text": "decided: A because B"}},
+  {"kind": "item.stopped", "payload": {"point": "A is in", "phase": "build"}}]' |
+  ledger append-many ITEM
+```
 
 ## Reading order
 
@@ -165,6 +188,25 @@ A typed answer in the chat can still be recorded as evidence with
 opens on it. Never run `ledger capture`: it belongs to the harness's hooks.
 Never record only a note such as "approved by the person". A note carries no
 quoted evidence, and `ledger lint-quotes` can only check an election.
+
+Never append a copy of the person's words to an item, not even to give a
+decision record its source. A settled `decision.recorded` names its source in
+`source_event_id`, and it may cite the harness's capture of the person's
+typed prompt (channel `hook:prompt`) directly: the capture's event id, when
+the record's `verbatim` is an exact substring of the captured text. A picker
+capture (`hook:picker`) is refused: its text holds the question you
+displayed as well as the person's choice, so words in it need not be the
+person's. A picker capture, a capture whose body was left out for its size,
+a `verbatim` that is not in its text, and every other source with no item
+are refused with `source-event-other-item:N`. On that refusal, record the
+answer as an election instead:
+`ledger elect ITEM ... --quote-ref CAPTURE --quote "..."`, plus `--ask K`
+when it answers an ask, then cite the election's event id as the record's
+`source_event_id`. That is also the route for a person's picker choice.
+`elect` also refuses a capture whose body was left out (`pointer_utterance`),
+so neither route records the words of a prompt too large to store. A
+`decision.standing` that settles a record cannot cite a capture; cite an
+election.
 
 ## Actor stamps
 
