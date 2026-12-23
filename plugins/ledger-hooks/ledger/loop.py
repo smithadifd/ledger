@@ -17,7 +17,6 @@ from . import lease
 from .receipts import _pull_request, pr_url
 from .schema import (
     _EVENT_ID,
-    _RECEIPT_REPO,
     LOOP_ABANDON_OUTCOME,
     LOOP_ABANDON_VERSION,
     LOOP_HAND_OFF_VERSION,
@@ -27,6 +26,7 @@ from .schema import (
     LOOP_RECLAIM_SUCCESSOR,
     ValidationError,
     _check_field,
+    check_new_receipt_repo,
     validate_payload,
 )
 from .store import Event, Ledger, _event_from_row, canonical_dumps, item_is_loop_managed
@@ -779,7 +779,7 @@ def link_pull_request(
     """
     if type(holder) is not str or not holder:
         raise ValidationError("loop-pr-link-needs-holder")
-    _check_field(repo, _RECEIPT_REPO, "repo")
+    check_new_receipt_repo(repo)
     _check_field(pr, _EVENT_ID, "pr")
     target = pr_url(repo, pr)
     wanted = _pull_request(target)
