@@ -164,6 +164,15 @@ def _opt_str(value: Any, name: str) -> str | None:
     return value
 
 
+def generic_append_refuses(kind: str) -> bool:
+    """Whether the generic writers (``ledger append``, ``append-many`` and
+    the library's ``append`` and ``append_many``) refuse ``kind`` as
+    reserved (``reserved-kind:<kind>``): a ``loop.`` kind or one of
+    ``RESERVED_KINDS``. The one rule ``_append`` reads and ``ledger kinds``
+    prints."""
+    return kind.startswith(RESERVED_KIND_PREFIX) or kind in RESERVED_KINDS
+
+
 def restore_needs_accept_flag(kind: str) -> bool:
     """Whether an exported event of ``kind`` restores only with
     ``--accept-loop-events`` (library: ``accept_loop_events``), after the
@@ -756,6 +765,14 @@ class UnsettledClaimError(SharedDatabaseError):
         self.data_version = data_version
 
 
+# The WHERE clause for each ``has_spec`` value of the item reads below.
+_SPEC_FILTER = {
+    None: "",
+    True: " WHERE spec_version IS NOT NULL",
+    False: " WHERE spec_version IS NULL",
+}
+
+
 class Ledger:
     """Open database handle: append, query views, verify the hash chain."""
 
@@ -1035,9 +1052,9 @@ class Ledger:
         if type(kind) is not str or not kind:
             raise ValidationError("unknown-kind:")
         if internal:
-            if not kind.startswith(RESERVED_KIND_PREFIX) and kind not in RESERVED_KINDS:
+            if not generic_append_refuses(kind):
                 raise ValidationError(f"internal-kind-required:{kind}")
-        elif kind.startswith(RESERVED_KIND_PREFIX) or kind in RESERVED_KINDS:
+        elif generic_append_refuses(kind):
             raise ValidationError(f"reserved-kind:{kind}")
         if type(idempotency_key) is not str or not idempotency_key:
             raise ValidationError("missing-key:idempotency_key")
@@ -1546,19 +1563,29 @@ class Ledger:
     def items(self) -> list[dict[str, Any]]:
         return [dict(row) for row in self._conn.execute("SELECT * FROM v_items")]
 
-    def items_with_revision(self) -> list[dict[str, Any]]:
+    def items_with_revision(
+        self, *, item_id: str | None = None, has_spec: bool | None = None
+    ) -> list[dict[str, Any]]:
         """Like ``items()``, plus ``revision``: the id of each item's newest event.
+        With ``item_id``, only that item's row (an empty list when it does not
+        exist), filtered in SQL so a read about one item does not project every
+        item.
 
         One statement, so the projection and the revision come from the same
-        snapshot; two reads could straddle a concurrent append.
+        snapshot; two reads could straddle a concurrent append. ``has_spec``
+        keeps the items with a spec (``True``) or without one (``False``).
         """
-        return [
-            dict(row)
-            for row in self._conn.execute(
-                "SELECT v.*, (SELECT MAX(e.id) FROM events e "
-                "WHERE e.item_id = v.item_id) AS revision FROM v_items v"
-            )
-        ]
+        sql = (
+            "SELECT v.*, (SELECT MAX(e.id) FROM events e "
+            "WHERE e.item_id = v.item_id) AS revision FROM v_items v"
+            + _SPEC_FILTER[has_spec]
+        )
+        if item_id is None:
+            cursor = self._conn.execute(sql)
+        else:
+            joiner = " WHERE" if has_spec is None else " AND"
+            cursor = self._conn.execute(sql + joiner + " v.item_id = ?", (item_id,))
+        return [dict(row) for row in cursor]
 
     def event_by_key(self, idempotency_key: str) -> Event | None:
         """Return the event stored under ``idempotency_key``, or ``None``."""
@@ -1590,8 +1617,12 @@ class Ledger:
         """Decision records with their current standing (see ``decisions``)."""
         return decision_records(self._conn, item_id=item_id, tag=tag)
 
-    def ready(self) -> list[dict[str, Any]]:
-        return [dict(row) for row in self._conn.execute("SELECT * FROM v_ready")]
+    def ready(self, *, has_spec: bool | None = None) -> list[dict[str, Any]]:
+        """The ``v_ready`` rows, narrowed by ``has_spec`` as in ``items_with_revision``."""
+        return [
+            dict(row)
+            for row in self._conn.execute("SELECT * FROM v_ready" + _SPEC_FILTER[has_spec])
+        ]
 
     def blocked(self) -> list[dict[str, Any]]:
         return [dict(row) for row in self._conn.execute("SELECT * FROM v_blocked")]
@@ -1786,6 +1817,7 @@ __all__ = [
     "claim_database",
     "connect",
     "event_digest",
+    "generic_append_refuses",
     "is_search_index_tables",
     "item_is_loop_managed",
     "load_migrations",

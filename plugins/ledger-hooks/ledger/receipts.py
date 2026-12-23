@@ -72,6 +72,7 @@ from .schema import (
     RECEIPT_DOC_ROLE,
     RECEIPT_KIND,
     _receipt_pr_number,
+    check_new_receipt_repo,
     validate_item_id,
     validate_payload,
 )
@@ -344,6 +345,7 @@ def write_receipt(
     _require_json_object(document)
     payload["doc_sha256"] = hashlib.sha256(document).hexdigest()
     validate_payload(RECEIPT_KIND, payload)
+    check_new_receipt_repo(payload["repo"])
     validate_item_id(RECEIPT_KIND, item_id)
     _refuse_credentials(payload, item_id, stamps)
     with lg.transaction():
@@ -407,6 +409,7 @@ def write_grant_cite(
         "scope": scope,
     }
     validate_payload(GRANT_CITE_KIND, payload)
+    check_new_receipt_repo(repo)
     validate_item_id(GRANT_CITE_KIND, item_id)
     _refuse_credentials(payload, item_id, stamps)
     with lg.transaction():

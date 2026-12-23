@@ -7,6 +7,7 @@ from ledger.card import projected_title, spec_by_item
 from ledger.search import MAX_LIMIT, in_window
 from ledger.verbs import (
     DEFAULT_LIMIT,
+    EMPTY_RESULT_HELP,
     EXIT_NOT_FOUND,
     CliError,
     Context,
@@ -19,6 +20,7 @@ from ledger.verbs.search import UNTIL_HELP, when_option
 
 
 def add_arguments(parser) -> None:
+    parser.epilog = EMPTY_RESULT_HELP
     parser.add_argument("--item", metavar="ID", help="asks recorded on this item")
     parser.add_argument("--type", metavar="TYPE", help="the item's type")
     parser.add_argument(

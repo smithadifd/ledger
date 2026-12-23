@@ -61,7 +61,7 @@ from ledger.verbs import doc as doc_verb
 from ledger.verbs import export as export_verb
 
 from test_cli import invoke, seed
-from test_credscan import NEAR_MISSES, SAMPLES, wrap
+from test_credscan import NEAR_MISSES, PLACEHOLDER, SAMPLES, wrap
 
 ITEM = "it-1"
 PKG_PARENT = Path(__file__).resolve().parent.parent.parent
@@ -2659,3 +2659,28 @@ def test_a_by_path_file_spelled_otherwise_than_its_name_on_disk_is_refused(
     assert len(doc_events(db)) == 1
     code, found, verified = statuses(monkeypatch, db)
     assert (code, found) == (0, ["ok"]), verified
+
+
+# ---- the listed placeholder passes add, export and restore ---------------------
+
+
+def test_a_document_holding_the_listed_placeholder_is_added_exported_and_restored_unmarked(
+    db, tmp_path, monkeypatch
+):
+    # In process: the CLI's main adds the document inline, then export_events
+    # and restore_export run on that database.
+    body = b"# Output\n\nE       assert b'" + PLACEHOLDER + b"' == b''\n"
+    code, added, err = add(monkeypatch, db, write(tmp_path / "output.txt", body))
+    assert code == 0, err
+    assert added["data"]["credential_override"] is False
+    [stored] = doc_events(db)
+    marked = "credential_override" in stored.payload
+    assert not marked
+
+    export = tmp_path / "export"
+    with open_ledger(db, create=False) as lg:
+        export_events(lg, export)
+    restored = tmp_path / "restored" / "ledger.db"
+    restore_export(export, restored, system="home")
+    [again] = doc_events(str(restored))
+    assert again.hash == stored.hash

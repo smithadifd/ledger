@@ -44,6 +44,13 @@ LOOP_RECLAIM_AUTHORITIES = ("operator", "successor")
 # token of the hand-off's controller shape (letters, digits, ".", "_" and
 # "-", starting with a letter or digit, 1 to 64 characters).
 LOOP_RECLAIM_SUCCESSOR = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}@[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
+# The close of a loop-managed item whose work will never merge: a
+# loop.closed of payload version 2, which only ledger.loop.abandon_item
+# writes (the dedicated ``ledger abandon-item`` verb calls it). It names no
+# merge: its outcome is always abandoned, with who declared it and one line
+# of evidence. Version 1, the close after a finished merge, is unchanged.
+LOOP_ABANDON_VERSION = 2
+LOOP_ABANDON_OUTCOME = "abandoned"
 # A decision's standing is a position, never a ticket status: these values
 # share nothing with ITEM_STATUSES, and only decision events carry them.
 STANDINGS = ("lean", "settled", "superseded")
@@ -91,7 +98,13 @@ _SOURCE = {"type": "string", "min_len": 1}
 # copied into the ledger, only pointed at.
 _REF = {"type": "string", "min_len": 1, "max_len": 300, "single_line": True}
 _TEXT = {"type": "string", "min_len": 1}
-_SHA256_HEX = {"type": "string", "pattern": r"[0-9a-f]{64}"}
+# "example", on a field spec or on a kind, is the value `ledger kinds`
+# (verbs/kinds.py) prints where the generic example word would not pass the
+# rule: a pattern it does not match, or a rule across fields. The validator
+# never reads it; a test runs every printed example through the validator.
+_EXAMPLE_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+_EXAMPLE_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+_SHA256_HEX = {"type": "string", "pattern": r"[0-9a-f]{64}", "example": _EXAMPLE_SHA256}
 # A document's displayed text: one line, no control character
 # (control_character, the Cc class), checked wherever the payload is
 # validated, so a restored document holds none either.
@@ -101,6 +114,7 @@ _DOC_MIME = {
     "type": "string",
     "max_len": 127,
     "pattern": r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]*",
+    "example": "text/plain",
 }
 # What the harness displayed in one AskUserQuestion call and what came
 # back (verbs/capture.py builds it; ledger.answers reads it). display,
@@ -128,6 +142,7 @@ _LEASE_STAMP = {
     "type": "string",
     "pattern": r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z",
     "calendar_stamp": True,  # also a real date and time, not just the shape
+    "example": "2026-01-01T00:00:00.000Z",
 }
 # What a resume card points the next seat at, and nothing else: a path
 # (absolute, or repo-relative with a directory or an extension, optionally
@@ -176,6 +191,7 @@ _REF_TARGET = {
     **_REF,
     "pattern": f"(?:{_REF_TARGET_PATTERN})",
     "allowed_text": REF_ALLOWED_TEXT,
+    "example": REF_FORMS[0][1],
 }
 # A directory path, absolute or with at least one "/", no :line suffix: the
 # only ref whose one trailing slash the writing verbs strip.
@@ -253,12 +269,18 @@ CITED_GRANT_ID = "grant:review-round-past-cap"
 _INT_MAX = 2**63 - 1  # SQLite integer ceiling
 _EVENT_ID = {"type": "integer", "min": 1, "max": _INT_MAX}
 # owner/repo, lowercase only: ledger link's character set casefolded. An
-# uppercase letter or a segment made only of dots is refused, never folded.
-_RECEIPT_REPO = {
-    "type": "string", "max_len": 200,
+# uppercase letter is refused, never folded. Verify, export and restore read
+# stored receipts and grant cites with this rule.
+_RECEIPT_REPO = {"type": "string", "max_len": 200, "pattern": r"[a-z0-9_.-]+/[a-z0-9_.-]+",
+                 "example": "owner/repo"}
+# Where a receipt, a grant cite or a loop pr link is written, an uppercase
+# letter or a segment made only of dots is refused, never folded
+# (check_new_receipt_repo). A row stored before the dot rule still reads.
+_NEW_RECEIPT_REPO = {
+    **_RECEIPT_REPO,
     "pattern": r"(?!\.+/)[a-z0-9_.-]+/(?!\.+\Z)[a-z0-9_.-]+",
 }
-_RECEIPT_COMMIT = {"type": "string", "pattern": r"[0-9a-f]{40}"}
+_RECEIPT_COMMIT = {"type": "string", "pattern": r"[0-9a-f]{40}", "example": _EXAMPLE_COMMIT}
 # One token: a lane, a family or a tier. The ledger holds no list of either.
 _RECEIPT_TOKEN = {"type": "string", "min_len": 1, "max_len": 64,
                   "pattern": r"[a-z0-9][a-z0-9._-]*"}
@@ -267,7 +289,8 @@ _RECEIPT_MODEL = {"type": "string", "min_len": 1, "max_len": 200, "single_line":
                   "display_text": True}
 # <path>:<line>#<root>, one line.
 _FINDING_ID = {"type": "string", "min_len": 1, "max_len": 300, "single_line": True,
-               "no_control": True, "pattern": r"[^\s#]+:[1-9][0-9]*#[^\s#]+"}
+               "no_control": True, "pattern": r"[^\s#]+:[1-9][0-9]*#[^\s#]+",
+               "example": "src/app.py:12#root"}
 # Where an imported receipt came from: closed, both keys required.
 _IMPORTED_FROM = {
     "type": "object",
@@ -292,18 +315,32 @@ def _receipt_pr_number(number: str) -> int | None:
     return int(number)
 
 
+def check_new_receipt_repo(repo: Any) -> None:
+    """Write-time rule for the repo of a new receipt, grant cite or loop pr
+    link: ``_RECEIPT_REPO`` with no owner or repo segment made only of dots,
+    else ``bad-type:repo``. Not part of ``validate_payload``: verify, export
+    and restore re-validate rows written before this rule, and those must
+    still read."""
+    _check_field(repo, _NEW_RECEIPT_REPO, "repo")
+
+
 # Merge records carry a full PR URL; stored links may also use the short
 # form, resolved by receipts.pr_item. Keys use casefolded repository names.
 _MERGE_FIELDS = {
     "key": {"type": "string",
-            "pattern": r"merge:[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]*:[0-9a-f]{40}"},
+            "pattern": r"merge:[a-z0-9_.-]+/[a-z0-9_.-]+#[1-9][0-9]*:[0-9a-f]{40}",
+            "example": f"merge:owner/repo#12:{_EXAMPLE_COMMIT}"},
     "pr": {"type": "string",
-           "pattern": r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*"},
+           "pattern": r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*",
+           "example": "https://github.com/owner/repo/pull/12"},
     "head": _RECEIPT_COMMIT,
 }
 
 
 def _check_merge(payload: Mapping[str, Any]) -> None:
+    """The rule across a merge record's fields: ``key`` is
+    ``merge:<owner/repo, casefolded>#<pull request number>:<head>``, read
+    from ``pr`` and ``head`` (``merge-key-mismatch``)."""
     repo, pr = payload["pr"].removeprefix("https://github.com/").rsplit("/pull/", 1)
     if payload["key"] != f"merge:{repo.casefold()}#{pr}:{payload['head']}":
         _fail("merge-key-mismatch")
@@ -437,7 +474,8 @@ SCHEMAS: dict[tuple[str, int], dict[str, Any]] = {
             "version": {"type": "integer", "min": 1},
             "title": {"type": "string", "min_len": 1},
             "body_md": {"type": "string", "min_len": 1},
-            "content_hash": {"type": "string", "pattern": r"[0-9a-f]{64}"},
+            "content_hash": {"type": "string", "pattern": r"[0-9a-f]{64}",
+                             "example": _EXAMPLE_SHA256},
         },
         "optional": {
             "acceptance": {"type": "string", "min_len": 1},
@@ -562,7 +600,8 @@ SCHEMAS: dict[tuple[str, int], dict[str, Any]] = {
             # body: ``text`` is then a short fixed line, and these two say how
             # large the omitted body was and which bytes it was.
             "omitted_bytes": {"type": "integer", "min": 1},
-            "omitted_sha256": {"type": "string", "pattern": r"[0-9a-f]{64}"},
+            "omitted_sha256": {"type": "string", "pattern": r"[0-9a-f]{64}",
+                               "example": _EXAMPLE_SHA256},
             "source": _SOURCE,
             # Only on channel hook:picker, which only ledger capture writes.
             "picker": _PICKER,
@@ -656,7 +695,8 @@ SCHEMAS: dict[tuple[str, int], dict[str, Any]] = {
             "intent_event_id": _EVENT_ID,
             "claim_event_id": _EVENT_ID,
             "prior_holder": {"type": "string", "min_len": 1},
-            "holder": {"type": "string", "pattern": LOOP_RECLAIM_SUCCESSOR},
+            "holder": {"type": "string", "pattern": LOOP_RECLAIM_SUCCESSOR,
+                       "example": "seat@session"},
             "declaration": {"enum": (LOOP_RECLAIM_DECLARATION,)},
             "authority": {"enum": LOOP_RECLAIM_AUTHORITIES},
             "declared_by": _REF,
@@ -674,6 +714,17 @@ SCHEMAS: dict[tuple[str, int], dict[str, Any]] = {
             "outcome": {"type": "string", "min_len": 1},
             "source": _SOURCE,
         },
+    },
+    # An abandoned item's close (ledger.loop.abandon_item): exactly these
+    # keys, and never a merge id, so no reader can take it for a merge.
+    ("loop.closed", LOOP_ABANDON_VERSION): {
+        "item_id": "required",
+        "required": {
+            "outcome": {"enum": (LOOP_ABANDON_OUTCOME,)},
+            "declared_by": _REF,
+            "evidence": _REF,
+        },
+        "optional": {},
     },
     # One decision with its provenance. Settling or superseding it later is a
     # decision.standing event that names this one; nothing is rewritten.
@@ -799,8 +850,10 @@ SCHEMAS: dict[tuple[str, int], dict[str, Any]] = {
                      "pattern": r"[a-z][a-z0-9-]*"},
             "direction": {"enum": GUIDANCE_DIRECTIONS},
             "reason": {"type": "string", "min_len": 1, "max_len": 300, "single_line": True},
-            "starts": {"type": "string", "pattern": r"\d{4}-\d{2}-\d{2}"},
-            "expires": {"type": "string", "pattern": r"\d{4}-\d{2}-\d{2}"},
+            "starts": {"type": "string", "pattern": r"\d{4}-\d{2}-\d{2}",
+                       "example": "2026-01-01"},
+            "expires": {"type": "string", "pattern": r"\d{4}-\d{2}-\d{2}",
+                        "example": "2026-01-31"},
         },
         "optional": {"source": _SOURCE},
     },
@@ -883,6 +936,16 @@ SCHEMAS: dict[tuple[str, int], dict[str, Any]] = {
             "imported_from": _IMPORTED_FROM,
         },
         "check": _check_receipt,
+        # The whole payload `ledger kinds` prints: _check_receipt ties the
+        # optional counts to the verdict, so no example built key by key holds.
+        "example": {
+            "repo": "owner/repo", "pr": 12, "head": _EXAMPLE_COMMIT,
+            "base": _EXAMPLE_COMMIT, "round": 1, "counts_toward_cap": True,
+            "lane": "review", "tier": "full", "requested_model": "model-id",
+            "verdict": "approved", "changed_files_sha256": _EXAMPLE_SHA256,
+            "doc_sha256": _EXAMPLE_SHA256, "served_model": "model-id",
+            "family": "family", "open_bugs": 0, "findings": [],
+        },
     },
     # That the past-cap review-round grant stood, on its deciding election,
     # when the writer wrote this (ledger/receipts.py sets grant_id and

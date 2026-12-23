@@ -118,7 +118,8 @@ path; the path itself is not shown. `doc add` does not scan a `--title`,
 like other text fields, but `ledger export` scans the text fields of every
 event, a document's title included, and refuses one holding a shape
 whatever its kind; only a document marked `credential_override: true` is
-exported with a shape in it.
+exported with a shape in it. The one exception is a fixed test placeholder,
+which the scan does not report (see `doc add` in [cli.md](cli.md)).
 `export --commit` scans the exact tree it commits, and `export --push` scans
 the whole history it pushes, with the same rule (see `export` in
 [cli.md](cli.md)). The scan is a tripwire for common shapes, not a secret
@@ -363,7 +364,14 @@ runs inside the store's append transaction, so every writer meets it:
   or `tool-answer`) or a loop merge or close. Elapsed time or silence never
   settles a decision;
 - that source event must be on the decision's own item or on an item the
-  decision is tagged with;
+  decision is tagged with. One source with no item is accepted, for a
+  settled `decision.recorded` only: the harness's capture of the person's
+  typed prompt (`utterance.captured` on `hook:prompt`, which only
+  `ledger capture` writes), whose body was stored, when the record's
+  `verbatim` is an exact substring of its text. Every other source with no
+  item, a picker capture and a hand-appended utterance included, is refused
+  (`source-event-other-item:N`); a picker choice and a `decision.standing`
+  cite an election instead;
 - `superseded` needs `superseded_by` and is final;
 - a role's position is recorded with `relayed_by`, the person who relayed
   it, so it is never stored as that person's own words.

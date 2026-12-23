@@ -28,6 +28,7 @@ from typing import Any
 from ledger.card import projected_title, spec_by_item
 from ledger.verbs import (
 
+    EMPTY_RESULT_HELP,
     EXIT_NOT_FOUND,
     CliError,
     Context,
@@ -47,6 +48,7 @@ EXTERNAL = "external"
 
 
 def add_arguments(parser) -> None:
+    parser.epilog = EMPTY_RESULT_HELP
     parser.add_argument("item", help="the item whose links to print")
 
 

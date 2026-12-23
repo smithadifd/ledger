@@ -1,4 +1,4 @@
-"""No sequence of generic CLI write verbs, without `restore --accept-loop-events`, closes an item, links a merge, or writes a loop-reserved event kind. In-process callers are trusted; the boundary defended is the CLI/process boundary. The one verb that reaches this module is the dedicated `ledger reclaim-handoff`: it calls `reclaim_handoff`, whose whole guard it cannot skip, so the only events it can write are a dead session hand-off's recovery.
+"""No sequence of generic CLI write verbs, without `restore --accept-loop-events`, closes an item, links a merge, or writes a loop-reserved event kind. In-process callers are trusted; the boundary defended is the CLI/process boundary. Two dedicated verbs reach this module, and each calls one writer whose whole guard it cannot skip: `ledger reclaim-handoff` calls `reclaim_handoff`, so it can write only a dead session hand-off's recovery, and `ledger abandon-item` calls `abandon_item`, so it can write only an abandoned item's `loop.closed`, which names no merge.
 
 Internal writer for item-loop events that generic ledger verbs cannot append.
 Each external side effect is represented by an intent before it runs and a
@@ -17,7 +17,8 @@ from . import lease
 from .receipts import _pull_request, pr_url
 from .schema import (
     _EVENT_ID,
-    _RECEIPT_REPO,
+    LOOP_ABANDON_OUTCOME,
+    LOOP_ABANDON_VERSION,
     LOOP_HAND_OFF_VERSION,
     LOOP_OPERATIONS,
     LOOP_RECLAIM_DECLARATION,
@@ -25,6 +26,7 @@ from .schema import (
     LOOP_RECLAIM_SUCCESSOR,
     ValidationError,
     _check_field,
+    check_new_receipt_repo,
     validate_payload,
 )
 from .store import Event, Ledger, _event_from_row, canonical_dumps, item_is_loop_managed
@@ -765,7 +767,7 @@ def link_pull_request(
     """
     if type(holder) is not str or not holder:
         raise ValidationError("loop-pr-link-needs-holder")
-    _check_field(repo, _RECEIPT_REPO, "repo")
+    check_new_receipt_repo(repo)
     _check_field(pr, _EVENT_ID, "pr")
     target = pr_url(repo, pr)
     wanted = _pull_request(target)
@@ -1320,10 +1322,161 @@ def reclaim_handoff(
     return HandoffReclaim(marker, done, claim, created=True)
 
 
+# --- Abandoning a loop-managed item -------------------------------------------
+
+
+@dataclass(frozen=True)
+class ItemAbandon:
+    """An abandoned item's ``loop.closed`` (payload version 2), and whether
+    this call wrote it (``created`` false for an exact retry)."""
+
+    event: Event
+    created: bool
+
+
+# The item's first finished merge: a loop.done of a merge whose outcome is not
+# seat-lost, which is what close_item takes (a seat-lost done records a lost
+# seat, not a merge). A done with no outcome is a merge, as for close_item.
+_FINISHED_MERGE_SQL = (
+    "SELECT id FROM events WHERE item_id = ? AND kind = 'loop.done' "
+    "AND json_extract(payload, '$.operation') = 'merge' "
+    "AND COALESCE(json_extract(payload, '$.outcome'), '') != ? "
+    "ORDER BY id LIMIT 1"
+)
+
+
+def _abandon_guard(conn: sqlite3.Connection, item_id: str, holder: str | None) -> None:
+    """Every check of an abandonment, in order, inside the write's transaction.
+
+    Run as the close's precondition, so every read is under the
+    transaction's write lock and sees exactly what the append lands on. Each
+    refusal raises ``ValidationError`` and the transaction rolls back; so
+    does any read that fails (a payload that is not JSON, an unreadable
+    lease stamp), so nothing that cannot be read lets the close through.
+    """
+    items = _rows(conn, "SELECT status FROM v_items WHERE item_id = ?", (item_id,))
+    if not items:
+        raise ValidationError(f"missing-item:{item_id}")
+    if not item_is_loop_managed(conn, item_id):
+        raise ValidationError(f"loop-item-not-managed:{item_id}")
+    closed = _rows(
+        conn, "SELECT 1 FROM events WHERE item_id = ? AND kind = 'loop.closed' LIMIT 1", (item_id,)
+    )
+    if items[0]["status"] == "closed" or closed:
+        raise ValidationError("loop-abandon-item-closed")
+    merged = _rows(conn, _FINISHED_MERGE_SQL, (item_id, LOOP_RECLAIM_DECLARATION))
+    if merged:
+        raise ValidationError(f"loop-abandon-merged:{merged[0]['id']}")
+    open_intents = _rows(conn, _OPEN_INTENTS_SQL, (item_id,))
+    if open_intents:
+        raise ValidationError(f"loop-abandon-operation-open:{open_intents[0]['id']}")
+    claim = _latest_claim(conn, item_id)
+    if claim is None or claim["holder"] == holder:
+        return
+    expires = claim["expires_at"]
+    if expires is not None:
+        try:
+            lease.parse_stamp(expires)
+        except (TypeError, ValueError):
+            raise ValidationError("loop-abandon-claim-unreadable") from None
+    if not lease.is_expired(expires):
+        raise ValidationError("loop-abandon-claim-live")
+
+
+def abandon_item(
+    ledger: Ledger,
+    item_id: str,
+    *,
+    declare_abandoned: bool = False,
+    declared_by: str | None = None,
+    evidence: str | None = None,
+    holder: str | None = None,
+    actor: str | None = None,
+    harness: str | None = None,
+    model: str | None = None,
+    session: str | None = None,
+) -> ItemAbandon:
+    """Close a loop-managed item whose work will never merge, in ONE transaction.
+
+    DESIGN (the invariant): only a declared, evidenced abandonment closes a
+    loop-managed item without a merge, and its close can never act as proof
+    that settles a decision. The generic transition to closed stays refused
+    (``reserved-transition:loop-close``), and ``close_item`` still takes only
+    a finished merge.
+
+    The ledger cannot know that work will never merge, so the caller
+    declares it (``declare_abandoned=True``), naming who declares it
+    (``declared_by``) and one line of ``evidence``. That is attribution, not
+    authentication.
+
+    Grammar, checked before the transaction: no declaration is
+    ``loop-abandon-declaration-required``; ``holder``, when given, a
+    non-empty string (``bad-type:holder``); then the ``loop.closed`` version
+    2 schema: ``declared_by`` and ``evidence`` one line of 1 to 300
+    characters (``missing-key:<field>``, ``bad-type:<field>``,
+    ``too-long:<field>``, ``not-single-line:<field>``). The store refuses an
+    ``item_id`` that is not a non-empty string (``missing-key:item_id``,
+    ``bad-type:item_id``).
+
+    Guard, in order, inside the write's transaction (``_abandon_guard``): the
+    item exists (``missing-item:<item>``) and is loop-managed
+    (``loop-item-not-managed:<item>``); it is not closed, by any writer
+    (``loop-abandon-item-closed``); it has no finished merge, a merge
+    ``loop.done`` whose outcome is not seat-lost, which ``close_item`` covers
+    (``loop-abandon-merged:<done event id>``); it has no unfinished
+    operation, a ``loop.intent`` of any version or operation with no
+    ``loop.done`` (``loop-abandon-operation-open:<intent event id>``); and
+    its latest claim-bearing event (``_latest_claim``, the loop's authority)
+    names ``holder`` or nobody, or its lease has run out
+    (``loop-abandon-claim-live``; an unstamped claim never runs out, and a
+    stamp that does not parse refuses ``loop-abandon-claim-unreadable``).
+
+    Writes one event: ``loop.closed``, payload version 2, exactly
+    ``{"outcome": "abandoned", "declared_by": ..., "evidence": ...}``, with
+    no merge id, keyed ``loop:<item>:abandon``. Every refusal writes
+    nothing. An exact retry returns the stored close with ``created`` false,
+    writing and checking nothing; another declarant or evidence for the
+    item is an ``IdempotencyConflict``, so an item is abandoned once. Retry
+    stamps (actor, harness, model, session) are ignored, as for the other
+    loop writes.
+    """
+    if declare_abandoned is not True:
+        raise ValidationError("loop-abandon-declaration-required")
+    if holder is not None and (type(holder) is not str or not holder):
+        raise ValidationError("bad-type:holder")
+    request = {"outcome": LOOP_ABANDON_OUTCOME, "declared_by": declared_by, "evidence": evidence}
+    payload = validate_payload(
+        "loop.closed",
+        {key: value for key, value in request.items() if value is not None},
+        LOOP_ABANDON_VERSION,
+    )
+    created = False
+
+    def guard(conn: sqlite3.Connection) -> None:
+        nonlocal created
+        _abandon_guard(conn, item_id, holder)
+        created = True
+
+    event = ledger._append_loop_event(
+        _LOOP_WRITER_CAPABILITY,
+        ignore_retry_attribution=True,
+        kind="loop.closed",
+        payload=payload,
+        payload_version=LOOP_ABANDON_VERSION,
+        item_id=item_id,
+        idempotency_key=f"loop:{item_id}:abandon",
+        precondition=guard,
+        **_metadata(actor, harness, model, session),
+    )
+    return ItemAbandon(event, created)
+
+
 __all__ = [
     "HandoffReclaim",
+    "ItemAbandon",
     "OperationState",
     "PullRequestLink",
+    "abandon_item",
     "check_holder",
     "close_item",
     "finish_operation",
