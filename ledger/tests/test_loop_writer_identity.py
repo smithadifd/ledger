@@ -705,6 +705,7 @@ def test_seeded_generic_cli_sequences_cannot_close_link_merge_or_forge_marker(
     # ``import`` is a toolkit plugin verb, not a ledger verb; the toolkit's
     # own suite runs the same check for it.
     action_names = (
+        "abandon-item",
         "append",
         "append-many",
         "capture",
@@ -1021,8 +1022,8 @@ def test_seeded_generic_cli_sequences_cannot_close_link_merge_or_forge_marker(
                 )
                 assert code == 0, err
             elif action == "reclaim-handoff":
-                # The one dedicated verb that writes loop events. These items
-                # have no session hand-off, so it refuses whatever it is given,
+                # A dedicated verb that writes loop events. These items have
+                # no session hand-off, so it refuses whatever it is given,
                 # with or without the declaration, and writes nothing.
                 code, _out, err = invoke(
                     monkeypatch,
@@ -1046,6 +1047,22 @@ def test_seeded_generic_cli_sequences_cannot_close_link_merge_or_forge_marker(
                     f"property {suffix}",
                 )
                 assert code == 3, f"reclaim-handoff recovered an item with no session hand-off: {err}"
+            elif action == "abandon-item":
+                # The other dedicated verb that writes loop events. It closes
+                # an item only on an explicit --declare-abandoned, which no
+                # sequence here gives, so it refuses and writes nothing.
+                code, _out, err = invoke(
+                    monkeypatch,
+                    db,
+                    "abandon-item",
+                    item_id,
+                    "--declared-by",
+                    f"claimant-{rng.randrange(4)}",
+                    "--evidence",
+                    f"property {suffix}",
+                    *rng.choice(((), ("--holder", f"claimant-{rng.randrange(4)}"))),
+                )
+                assert code == 3, f"abandon-item closed an item without the declaration: {err}"
             elif action == "restore":
                 dest = tmp_path / f"property-restore-{suffix}.db"
                 code, _out, err = invoke(

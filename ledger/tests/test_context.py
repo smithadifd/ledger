@@ -760,10 +760,10 @@ def test_a_moving_ledger_is_read_again_then_refused(graph, monkeypatch) -> None:
         appended: list = []
 
         def items_with_an_append():
-            # The first read is the target lookup; the second follows the
-            # events read, so an append there lands mid-read.
+            # The target lookup reads one item (lg.item), so the first items()
+            # read follows the events read: an append there lands mid-read.
             calls.append(1)
-            if len(calls) == 2:
+            if len(calls) == 1:
                 appended.append(_append(lg, "item.note", {"text": "racing"}, "it-d", "race").id)
             return real_items()
 

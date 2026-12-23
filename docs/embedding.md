@@ -59,6 +59,11 @@ VERB = Verb(name="hello", help="say hello", add_arguments=add_arguments, run=run
 
 or a `register(table)` function that adds several. Set `writes=True` on a
 verb that writes, so the CLI requires `LEDGER_HARNESS` before running it.
+Set `needs_db=False` on a verb that reads no database, so the CLI runs it
+without `--db` or `LEDGER_DB` (its `Context.db` is then the path given, or
+empty). The CLI still opens no database for it. With no database path, no
+session model record is read; with `--db` or `LEDGER_DB` set, the CLI reads
+the session's model record beside the database, as for every other verb.
 Rules:
 
 - The ledger never imports a plugin by name: the caller imports it and
@@ -97,22 +102,26 @@ writer in `ledger/loop.py`:
 | `loop.intent` | the loop is about to perform an external side effect, one of `build`, `decision`, `review`, `merge` or `ping`; payload version 2 is a hand-off (below) |
 | `loop.done` | that side effect finished, with its result |
 | `loop.reclaimed` | a dead session hand-off's claim moved to a named successor (below) |
-| `loop.closed` | the loop closed the item |
+| `loop.closed` | the loop closed the item: after a finished merge (payload version 1), or as abandoned, naming no merge (version 2, below) |
 
 Each side effect is an intent before it runs and a done event after it
 finishes, so a resumed loop reads `operation_state` and reconciles a started
 operation instead of repeating it. Once an item is loop-managed:
 
 - only `loop.closed` closes it: `ledger state --status closed` is refused;
+  when its work will never merge, `abandon_item` (the `ledger abandon-item`
+  verb) writes one that names no merge (below);
 - only the loop links its PR (`link_pull_request`, below): `ledger link --rel pr`
   and every other generic writer are refused `reserved-transition:loop-pr`;
 - notes starting with `work:` or `loop:` are reserved for it.
 
 The guarantee is about the process boundary: no sequence of generic CLI
 write verbs can write a reserved kind, close a loop-managed item or link its
-PR. The one dedicated verb that reaches the loop writer, `reclaim-handoff`,
-calls `reclaim_handoff`, whose whole guard (below) it cannot skip, so the
-only events it can write are a dead session hand-off's recovery.
+PR. Two dedicated verbs reach the loop writer, and each calls one writer
+whose whole guard (below) it cannot skip: `reclaim-handoff` calls
+`reclaim_handoff`, so it can write only a dead session hand-off's recovery,
+and `abandon-item` calls `abandon_item`, so it can close an item only on an
+explicit, evidenced abandonment that names no merge.
 In-process callers that import `ledger.loop` are trusted. `restore` refuses
 an export that contains loop events unless `--accept-loop-events` is passed.
 
@@ -280,6 +289,60 @@ one; a restored chain or an in-process caller could.
 `take_item`, the runner's takeover of an expired lease and the orderly seat
 roll (finish, release, take) are unchanged: none of them recovers a session
 claim, and `reclaim_handoff` refuses a stamped one.
+
+### Abandoning a loop-managed item
+
+`close_item` closes a loop-managed item only after a finished merge, and the
+generic writers refuse to close it, so work that will never merge (superseded,
+dropped, its branch deleted) had no way to close.
+`ledger.loop.abandon_item(ledger, item_id, *, declare_abandoned,
+declared_by, evidence, holder=None)` (and the `ledger abandon-item` verb,
+which calls it) closes it without recording a merge that did not happen.
+
+The ledger cannot know that work will never merge, so the caller declares it:
+`declare_abandoned=True`, by `declared_by`, with `evidence`. This is
+attribution, not authentication. `holder` is the caller's own name on the
+item's claim, when it holds one.
+
+**Grammar**, checked before anything is read: no declaration is
+`loop-abandon-declaration-required`; `holder`, when given, a non-empty string
+(`bad-type:holder`); `declared_by` and `evidence` one line of 1 to 300
+characters (`missing-key:<field>`, `bad-type:<field>`, `too-long:<field>`,
+`not-single-line:<field>`); `item_id` a non-empty string
+(`missing-key:item_id`, `bad-type:item_id`, the store's own check).
+
+**Guard**, in order, inside the write's transaction: the item exists and is
+loop-managed (`missing-item:<item>`, `loop-item-not-managed:<item>`); it is
+not closed (`loop-abandon-item-closed`); it has no finished merge, a merge
+`loop.done` whose outcome is not `seat-lost` (`loop-abandon-merged:<done
+event id>`: `close_item` closes that item); it has no unfinished operation, a
+`loop.intent` of any version or operation that no `loop.done` names
+(`loop-abandon-operation-open:<intent event id>`: finish it, or reclaim a
+dead session's hand-off, first); and its latest claim-bearing event names
+`holder` or nobody, or its lease has run out (`loop-abandon-claim-live`; an
+unstamped claim never runs out, and a lease stamp that does not parse refuses
+`loop-abandon-claim-unreadable`). A blocked item can be abandoned. Any read
+that fails refuses the write.
+
+**Writes** one event: `loop.closed`, payload version 2, exactly
+`{"outcome": "abandoned", "declared_by": ..., "evidence": ...}`, with no
+`merge_done_event_id`, keyed `loop:<item>:abandon` (actor, harness, model and
+session are the caller's). It returns `ItemAbandon(event, created)`. The item
+views close the item on it as on any `loop.closed`, so no migration is
+needed, and the item then refuses every generic state change as before. An
+exact retry returns the stored close with `created` false and writes nothing;
+another declarant or evidence is an `IdempotencyConflict`, so an item is
+abandoned once. The generic writers refuse `reserved-kind:loop.closed`
+whatever its version; `restore` takes it only with `--accept-loop-events`.
+
+An abandoned close is never proof: it settles no decision
+(`source-event-cannot-settle:loop.closed`). A `loop.closed` settles one only
+when it names its merge (`merge_done_event_id`), whatever its outcome says.
+
+A ledger from before this writer (0.7.0 and earlier) refuses a database or
+export holding one: `verify`, `verify_export` and
+`restore --accept-loop-events` stop with `unknown-version:loop.closed:2`.
+Upgrade every reader before anything abandons an item.
 
 ### The pull request link
 

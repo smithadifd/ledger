@@ -2337,14 +2337,13 @@ def project_card(
     one snapshot (see _read_snapshot). ``lease_status`` (the card verb) adds
     the read-side status (``lease.read_status``) from the same snapshot."""
     with _read_snapshot(lg):
-        for row in lg.items():
-            if row["item_id"] == item_id:
-                card = _project_item(
-                    lg, row, pointers=pointers, program=program, full=full
-                )
-                if lease_status:
-                    card = _with_lease_status(lg, row, card)
-                return card if full else bound_card(card)
+        # One item's row (v_items WHERE item_id = ?), not every item's.
+        row = lg.item(item_id)
+        if row is not None:
+            card = _project_item(lg, row, pointers=pointers, program=program, full=full)
+            if lease_status:
+                card = _with_lease_status(lg, row, card)
+            return card if full else bound_card(card)
     raise KeyError(item_id)
 
 

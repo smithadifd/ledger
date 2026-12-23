@@ -1,4 +1,4 @@
-"""Set, show or diff an item's spec: its content as immutable versions.
+"""Set, amend, show or diff an item's spec: its content as immutable versions.
 
 A spec is one ``item.spec`` event per version. ``spec set`` appends version
 N+1 only when the content hash or the source differs from the current
@@ -10,13 +10,14 @@ no-op. The version is computed inside
 the write transaction. The latest ``item.spec`` event is the current spec;
 ``v_items.spec_version`` names its version.
 
-``set_spec`` is the only writer of ``item.spec``: the store reserves the
+``set_spec`` and ``amend_spec`` are the only writers of ``item.spec``, and
+both write through one function (``_write_version``): the store reserves the
 kind, so ``ledger append`` and ``append-many`` refuse it and no version can
 skip the N+1 and content-hash rules. A merge class is one of MC-0 to MC-4.
 
-``spec set`` is the verb's only write and needs ``LEDGER_HARNESS``; ``show``
-and ``diff`` are reads and do not, so the verb is not ``writes`` and
-``spec set`` checks for itself, as ``doc add`` does.
+``spec set`` and ``spec amend`` are the verb's writes and need
+``LEDGER_HARNESS``; ``show`` and ``diff`` are reads and do not, so the verb is
+not ``writes`` and each write action checks for itself, as ``doc add`` does.
 
 ``spec set --expect-revision ID`` is the compare-and-set ``append``,
 ``state``, ``note`` and ``append-many`` take, parsed by the same code: inside
@@ -25,6 +26,17 @@ compare, the item's newest event id must still be ID. Otherwise
 ``StaleRevision`` (exit 5, ``stale_revision``) is raised and nothing is
 written, even when the content and source are unchanged. ``none`` never
 matches, since every item has its creation event.
+
+``spec amend`` writes the next complete version from only the fields it
+names: a given flag replaces its field, an omitted flag carries the current
+version's value, and an empty value clears an optional field (acceptance,
+size, merge class, source, source rev). Title and body cannot be cleared.
+``--expect-revision`` is required and checked as ``set`` checks it. The
+current spec is read, merged and written inside one write transaction, by the
+writer ``set`` uses, so the content hash, the unchanged no-op and the
+item-text rule are the same; the source compares exactly, so clearing it is a
+change. There is no delta event: ``spec diff`` shows what moved. An item with
+no spec is refused ``no_spec_use_set``, which points at ``set``.
 """
 from __future__ import annotations
 
@@ -58,8 +70,11 @@ from ledger.verbs import (
     open_db,
 )
 
-ACTIONS = ("set", "show", "diff")
+ACTIONS = ("set", "amend", "show", "diff")
 PROVENANCE_FIELDS = ("source", "source_rev")
+# The fields amend carries or replaces, and the ones it may not clear.
+AMEND_FIELDS = SPEC_CONTENT_FIELDS + PROVENANCE_FIELDS
+REQUIRED_SPEC_FIELDS = ("title", "body_md")
 _SET_ONLY = (
     "title",
     "body",
@@ -72,7 +87,8 @@ _SET_ONLY = (
     "expect_revision",
 )
 _VERSION = re.compile(r"v?([1-9][0-9]{0,8})")
-# The store appends item.spec only for a caller holding this (set_spec).
+# The store appends item.spec only for a caller holding this
+# (_write_version, which set_spec and amend_spec share).
 _SPEC_WRITER_CAPABILITY = object()
 
 
@@ -125,47 +141,171 @@ def set_spec(
     unchanged. A value of another type is refused as ``append`` refuses it.
     ``None`` skips the check.
     """
-    if expect_revision is not None and expect_revision != "none" and (
-        type(expect_revision) is not int or expect_revision < 1
-    ):
-        raise ValidationError("bad-type:expect_revision")
-    digest = content_hash(content)
+    _check_expect_type(expect_revision)
     with lg.transaction():
-        if lg.item(item_id) is None:
-            raise CliError(
-                f"item not found: {item_id}", code="not_found", exit_code=EXIT_NOT_FOUND
-            )
-        if expect_revision is not None:
-            # Before the unchanged compare: a stale revision never reads as
-            # an unchanged no-op.
-            _check_expected_revision(lg._conn, item_id, expect_revision)
-        current = current_spec(lg, item_id)
-        if (
-            current is not None
-            and current.payload.get("content_hash") == digest
-            and (source is None or current.payload.get("source") == source)
-        ):
-            return current, False
-        version = 1 if current is None else int(current.payload["version"]) + 1
-        payload: dict[str, Any] = {"version": version, "content_hash": digest}
-        for name in SPEC_CONTENT_FIELDS:
-            if content.get(name) is not None:
-                payload[name] = content[name]
-        if source is not None:
-            payload["source"] = source
-        if source_rev is not None:
-            payload["source_rev"] = source_rev
-        event = lg._append_spec_event(
-            _SPEC_WRITER_CAPABILITY,
-            kind=SPEC_KIND,
-            payload=payload,
-            item_id=item_id,
-            idempotency_key=f"spec:{item_id}:v{version}",
+        current = _current_for_write(lg, item_id, expect_revision)
+        return _write_version(
+            lg,
+            item_id,
+            current,
+            content,
+            source=source,
+            source_rev=source_rev,
+            exact_source=False,
             actor=actor,
             harness=harness,
             model=model,
             session=session,
         )
+
+
+def amend_spec(
+    lg: Ledger,
+    item_id: str,
+    changes: Mapping[str, Any],
+    *,
+    expect_revision: int | str | None,
+    actor: str | None = None,
+    harness: str | None = None,
+    model: str | None = None,
+    session: str | None = None,
+) -> tuple[Event, bool]:
+    """Write the item's next spec version from only the fields ``changes`` names.
+
+    ``changes`` maps a field of ``AMEND_FIELDS`` (the content fields, then
+    ``source`` and ``source_rev``) to its new value. A field it leaves out
+    carries the current version's value; None or ``""`` clears an optional
+    field. ``title`` and ``body_md`` cannot be cleared
+    (``spec-amend-clears-required:<field>``); a field outside
+    ``AMEND_FIELDS`` is ``unknown-field:<field>``.
+
+    ``expect_revision`` is required (``missing-key:expect_revision``) and is
+    checked as ``set_spec`` checks it, inside the write transaction. The
+    current spec, the merge and the write all run in that one transaction,
+    through the writer ``set_spec`` uses, so the version is a full
+    ``item.spec`` with the same content hash, the same unchanged no-op and
+    the same item-text rule. The source compares exactly (None included), so
+    clearing it writes a version; ``source_rev`` is not compared, as in
+    ``set_spec``. An item with no spec is refused ``no_spec_use_set``.
+    Returns ``(event, created)`` as ``set_spec`` does.
+    """
+    unknown = sorted(set(changes) - set(AMEND_FIELDS))
+    if unknown:
+        raise ValidationError(f"unknown-field:{unknown[0]}")
+    for name in REQUIRED_SPEC_FIELDS:
+        if name in changes and changes[name] in (None, ""):
+            raise ValidationError(f"spec-amend-clears-required:{name}")
+    if expect_revision is None:
+        raise ValidationError("missing-key:expect_revision")
+    _check_expect_type(expect_revision)
+    with lg.transaction():
+        current = _current_for_write(lg, item_id, expect_revision)
+        if current is None:
+            raise _amend_needs_set(item_id)
+        # Carry every field from the current version, then apply the named ones.
+        fields = {name: current.payload.get(name) for name in AMEND_FIELDS}
+        for name, value in changes.items():
+            fields[name] = None if value in (None, "") else value
+        content = {name: fields.get(name) for name in SPEC_CONTENT_FIELDS}
+        return _write_version(
+            lg,
+            item_id,
+            current,
+            content,
+            source=fields.get("source"),
+            source_rev=fields.get("source_rev"),
+            exact_source=True,
+            actor=actor,
+            harness=harness,
+            model=model,
+            session=session,
+        )
+
+
+def _check_expect_type(expect_revision: int | str | None) -> None:
+    if expect_revision is not None and expect_revision != "none" and (
+        type(expect_revision) is not int or expect_revision < 1
+    ):
+        raise ValidationError("bad-type:expect_revision")
+
+
+def _current_for_write(
+    lg: Ledger, item_id: str, expect_revision: int | str | None
+) -> Event | None:
+    """Inside the write transaction: the not-found check, then the revision
+    check, then the item's current spec (or None)."""
+    if lg.item(item_id) is None:
+        raise CliError(
+            f"item not found: {item_id}", code="not_found", exit_code=EXIT_NOT_FOUND
+        )
+    if expect_revision is not None:
+        # Before the unchanged compare: a stale revision never reads as
+        # an unchanged no-op.
+        _check_expected_revision(lg._conn, item_id, expect_revision)
+    return current_spec(lg, item_id)
+
+
+def _amend_needs_set(item_id: str) -> CliError:
+    return CliError(
+        f"item {item_id} has no spec to amend; write its first version with "
+        f"ledger spec set {item_id} --title TITLE --body BODY",
+        code="no_spec_use_set",
+        exit_code=EXIT_NOT_FOUND,
+    )
+
+
+def _write_version(
+    lg: Ledger,
+    item_id: str,
+    current: Event | None,
+    content: Mapping[str, Any],
+    *,
+    source: str | None,
+    source_rev: str | None,
+    exact_source: bool,
+    actor: str | None,
+    harness: str | None,
+    model: str | None,
+    session: str | None,
+) -> tuple[Event, bool]:
+    """The one writer of ``item.spec``, called inside the write transaction.
+
+    Unchanged (nothing written, ``(current, False)``) when the content hash
+    equals the current spec's and the source does too. With
+    ``exact_source`` False a None source compares content only (``set``);
+    with it True a None source must match an absent one (``amend``, where
+    None means the source was cleared).
+    """
+    digest = content_hash(content)
+    if (
+        current is not None
+        and current.payload.get("content_hash") == digest
+        and (
+            current.payload.get("source") == source
+            or (source is None and not exact_source)
+        )
+    ):
+        return current, False
+    version = 1 if current is None else int(current.payload["version"]) + 1
+    payload: dict[str, Any] = {"version": version, "content_hash": digest}
+    for name in SPEC_CONTENT_FIELDS:
+        if content.get(name) is not None:
+            payload[name] = content[name]
+    if source is not None:
+        payload["source"] = source
+    if source_rev is not None:
+        payload["source_rev"] = source_rev
+    event = lg._append_spec_event(
+        _SPEC_WRITER_CAPABILITY,
+        kind=SPEC_KIND,
+        payload=payload,
+        item_id=item_id,
+        idempotency_key=f"spec:{item_id}:v{version}",
+        actor=actor,
+        harness=harness,
+        model=model,
+        session=session,
+    )
     return event, True
 
 
@@ -178,16 +318,35 @@ def add_arguments(parser) -> None:
         metavar="VERSION",
         help="diff only: FROM [TO] (default: the previous version to the current)",
     )
-    parser.add_argument("--title", help="set: the spec title")
-    parser.add_argument("--body", help="set: the spec body (markdown)")
-    parser.add_argument("--body-file", help="set: read the spec body from this file")
-    parser.add_argument("--acceptance", help="set: the acceptance criteria")
-    parser.add_argument("--size", choices=SPEC_SIZES, help="set: S, M or L")
+    # set and amend take the same field flags. amend replaces a given field,
+    # carries an omitted one, and clears an optional one given as "", so
+    # --size and --merge-class accept "" too; set refuses it.
+    parser.add_argument("--title", help="set, amend: the spec title")
+    parser.add_argument("--body", help="set, amend: the spec body (markdown)")
     parser.add_argument(
-        "--merge-class", choices=SPEC_MERGE_CLASSES, help="set: the merge class, MC-0 to MC-4"
+        "--body-file", help="set, amend: read the spec body from this file"
     )
-    parser.add_argument("--source", help="set: where the content came from (not hashed)")
-    parser.add_argument("--source-rev", help="set: the commit it was read at (not hashed)")
+    parser.add_argument(
+        "--acceptance", help="set, amend: the acceptance criteria (amend: \"\" clears)"
+    )
+    parser.add_argument(
+        "--size",
+        choices=SPEC_SIZES + ("",),
+        metavar="{" + ",".join(SPEC_SIZES) + "}",
+        help="set, amend: S, M or L (amend: \"\" clears)",
+    )
+    parser.add_argument(
+        "--merge-class",
+        choices=SPEC_MERGE_CLASSES + ("",),
+        metavar="{" + ",".join(SPEC_MERGE_CLASSES) + "}",
+        help="set, amend: the merge class, MC-0 to MC-4 (amend: \"\" clears)",
+    )
+    parser.add_argument(
+        "--source", help="set, amend: where the content came from (not hashed)"
+    )
+    parser.add_argument(
+        "--source-rev", help="set, amend: the commit it was read at (not hashed)"
+    )
     add_expect_revision_argument(parser)
     parser.add_argument("--version", help="show: this version instead of the current one")
 
@@ -305,10 +464,10 @@ def diff_fields(
     return changed
 
 
-def _run_set(args, ctx: Context) -> Result:
-    # The verb's one write: it needs the writer identity, refused exactly as
-    # the CLI refuses a write verb without it. show and diff are reads, so
-    # the verb is not ``writes`` and this action checks for itself.
+def _require_harness(ctx: Context) -> None:
+    # set and amend are the verb's writes: they need the writer identity,
+    # refused exactly as the CLI refuses a write verb without it. show and
+    # diff are reads, so the verb is not ``writes`` and each write checks.
     if not ctx.harness:
         raise CliError(
             "LEDGER_HARNESS is required for writes; set it, e.g. "
@@ -316,6 +475,34 @@ def _run_set(args, ctx: Context) -> Result:
             code="missing_harness",
             exit_code=EXIT_REFUSED,
         )
+
+
+def _read_body(args) -> str | None:
+    """``--body``, or the text of ``--body-file``, or None when neither."""
+    if args.body_file is None:
+        return args.body
+    try:
+        return Path(args.body_file).read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise UsageError(f"--body-file: cannot read {args.body_file}: {exc}") from exc
+
+
+def _write_result(item_id: str, event: Event, created: bool) -> Result:
+    version = event.payload["version"]
+    return Result(
+        data={
+            "item_id": item_id,
+            "version": version,
+            "unchanged": not created,
+            "event": event_dict(event),
+        },
+        text=f"spec\t{item_id}\tv{version}\t"
+        + (f"event={event.id}" if created else "unchanged"),
+    )
+
+
+def _run_set(args, ctx: Context) -> Result:
+    _require_harness(ctx)
     _refuse_flags(args, ("version",), "set")
     if args.versions:
         raise UsageError("spec set takes no versions")
@@ -323,12 +510,14 @@ def _run_set(args, ctx: Context) -> Result:
         raise UsageError("spec set needs --title")
     if (args.body is None) == (args.body_file is None):
         raise UsageError("spec set needs exactly one of --body or --body-file")
-    body = args.body
-    if args.body_file is not None:
-        try:
-            body = Path(args.body_file).read_bytes().decode("utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise UsageError(f"--body-file: cannot read {args.body_file}: {exc}") from exc
+    for name in ("size", "merge_class"):
+        if getattr(args, name) == "":
+            flag = "--" + name.replace("_", "-")
+            raise UsageError(
+                f"spec set does not take an empty {flag}; leave it out, or clear "
+                "a field of the current spec with spec amend"
+            )
+    body = _read_body(args)
     if not body:
         raise UsageError("spec set needs a non-empty body")
     expect = expect_revision_value(args)
@@ -352,17 +541,44 @@ def _run_set(args, ctx: Context) -> Result:
         )
     finally:
         lg.close()
-    version = event.payload["version"]
-    return Result(
-        data={
-            "item_id": args.item,
-            "version": version,
-            "unchanged": not created,
-            "event": event_dict(event),
-        },
-        text=f"spec\t{args.item}\tv{version}\t"
-        + (f"event={event.id}" if created else "unchanged"),
+    return _write_result(args.item, event, created)
+
+
+def _run_amend(args, ctx: Context) -> Result:
+    _require_harness(ctx)
+    _refuse_flags(args, ("version",), "amend")
+    if args.versions:
+        raise UsageError("spec amend takes no versions")
+    if args.body is not None and args.body_file is not None:
+        raise UsageError("spec amend takes at most one of --body or --body-file")
+    if args.expect_revision is None:
+        raise UsageError(
+            "spec amend needs --expect-revision: the item's newest event id, "
+            "the revision ledger query --item ITEM prints"
+        )
+    expect = expect_revision_value(args)
+    given = (
+        ("title", args.title),
+        ("body_md", _read_body(args)),
+        ("acceptance", args.acceptance),
+        ("size", args.size),
+        ("merge_class", args.merge_class),
+        ("source", args.source),
+        ("source_rev", args.source_rev),
     )
+    changes = {name: value for name, value in given if value is not None}
+    if changes.get("title") == "":
+        raise UsageError("spec amend cannot clear --title: a spec needs a title")
+    if changes.get("body_md") == "":
+        raise UsageError("spec amend cannot clear the body: a spec needs a non-empty body")
+    lg = open_db(ctx, write=True)
+    try:
+        event, created = amend_spec(
+            lg, args.item, changes, expect_revision=expect, **actor_kwargs(ctx)
+        )
+    finally:
+        lg.close()
+    return _write_result(args.item, event, created)
 
 
 def _read_specs(ctx: Context, item_id: str) -> list[Event]:
@@ -441,6 +657,8 @@ def _run_diff(args, ctx: Context) -> Result:
 def run(args, ctx: Context) -> Result:
     if args.action == "set":
         return _run_set(args, ctx)
+    if args.action == "amend":
+        return _run_amend(args, ctx)
     if args.action == "show":
         return _run_show(args, ctx)
     return _run_diff(args, ctx)
@@ -448,7 +666,7 @@ def run(args, ctx: Context) -> Result:
 
 VERB = Verb(
     name="spec",
-    help="set, show or diff an item's spec (versioned ticket content)",
+    help="set, amend, show or diff an item's spec (versioned ticket content)",
     add_arguments=add_arguments,
     run=run,
     writes=False,

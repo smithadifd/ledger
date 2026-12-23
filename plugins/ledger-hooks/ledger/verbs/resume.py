@@ -100,6 +100,7 @@ LEDGER AGENT CONTRACT (short form; run ledger contract for the full page)
 The ledger holds this work's state. Write to it without asking.
 Write triggers:
 - item opened: ledger new --type TYPE --title TITLE
+  (TYPE: topic, ticket, initiative, decision, gate, guidance; there is no task: use ticket)
 - item picked up: ledger claim ITEM
 - item closed: ledger state ITEM --status closed
 - decision made: ledger note ITEM --text "decided: ... because ..."
@@ -114,11 +115,14 @@ Write triggers:
 - thread stopped: write item.stopped (see the close rule)
 Use the verbs note, link, ask-display, pick and elect. Never hand-write an append script.
 Two events have no verb of their own, decision.asked (the question you put to the person)
-and item.stopped; write each with one plain ledger append. The harness captures the
-person's words; never write them yourself.
+and item.stopped; write each with one plain ledger append, which takes the item as
+--item ITEM, never as a bare word. The harness captures the person's words; never write
+them yourself.
+Before an append, ledger kinds KIND prints its payload keys, allowed values, limits and an example.
 Reading order: ledger resume, ledger card ITEM, then ledger export-item ITEM
 when the card shows a cut.
 Finding things: ledger search WORD... (a decision or a topic, by words); ledger context ITEM (an item with what it links to); ledger links ITEM (the links to and from an item); ledger questions (what waits on the person); ledger decisions (what was settled, with each decision's standing).
+Changing a spec: ledger spec amend ITEM --expect-revision ID with only the flags that change; the rest carries.
 Actor stamps: LEDGER_OPERATOR (the person), LEDGER_AGENT (this seat),
 LEDGER_HARNESS (the runtime; writes refuse without it), LEDGER_MODEL (the
 model), LEDGER_SESSION (the session id), all exported before you write.
@@ -126,8 +130,8 @@ Close rule: end a session by appending item.stopped on each item you worked
 and printing the exact resume command, never prose. Replace ITEM:
   ledger append --item ITEM --kind item.stopped --payload '{"point": "what is done and what is next", "phase": "build", "skills": ["review"], "refs": ["plan.md"]}'
   ledger resume --item ITEM
-phase is one of orient, plan, build, review, close. skills and refs are optional.
-Item types for ledger new --type: topic, ticket, initiative, decision, gate, guidance (there is no task: use ticket).
+item.stopped payload keys: point and phase (required); skills, refs and source (optional).
+phase is one of orient, plan, build, review, close.
 Limits: point is 1 to 600 characters; skills at most 12; refs at most 20, each at most 300 characters, one line, and one of:
 a file path (src/app.py:12), a pull request or issue (#12 or owner/repo#12), a branch (branch:feat/x), a commit sha (3f2a9c1), an event (event:42).
 A URL is not a ref: ledger link ITEM --rel url --target URL. A refusal names the limit and the length you gave.

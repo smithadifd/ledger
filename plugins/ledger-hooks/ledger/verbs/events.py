@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from ledger.search import MAX_LIMIT, in_window
 from ledger.verbs import (
     DEFAULT_LIMIT,
+    EMPTY_RESULT_HELP,
     EXIT_NOT_FOUND,
     CliError,
     Context,
@@ -54,6 +55,7 @@ LINE_BOUNDARIES = frozenset("\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
 
 
 def add_arguments(parser) -> None:
+    parser.epilog = EMPTY_RESULT_HELP
     parser.add_argument(
         "--since",
         metavar="DATE",

@@ -14,6 +14,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import venv
 from pathlib import Path
 
 import pytest
@@ -133,6 +134,7 @@ def test_resume_commands_use_program_name_and_only_explicit_db(tmp_path, monkeyp
     _stop(monkeypatch, db, "it-a", "stop")
     monkeypatch.setenv("LEDGER_DB", db)
     monkeypatch.setenv("LEDGER_PROG", "custom-ledger")
+    monkeypatch.setattr(sys, "argv", [str(PKG_PARENT / "ledger" / "__main__.py")])
     code, out, err = invoke(monkeypatch, ["resume"])
     assert code == 0, err
     assert _printed(out, "resume") == ["custom-ledger resume --item=it-a"]
@@ -150,26 +152,71 @@ def test_resume_commands_use_plain_argv_zero(tmp_path, monkeypatch) -> None:
     assert _printed(out, "resume")[0].startswith(f"ledger-local --db {shlex.quote(db)} ")
 
 
-def test_module_run_prints_module_program(tmp_path) -> None:
+@pytest.mark.parametrize("interpreter_name", [None, "python's runtime"])
+@pytest.mark.parametrize("brief", [False, True])
+def test_module_run_prints_module_program(tmp_path, interpreter_name, brief) -> None:
     db = _db(tmp_path)
+    interpreter = sys.executable
+    if interpreter_name is not None:
+        runtime = tmp_path / interpreter_name
+        venv.EnvBuilder(with_pip=False).create(runtime)
+        interpreter = str(runtime / "bin" / "python")
+    empty_path = tmp_path / "empty-bin"
+    empty_path.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("LEDGER_")}
-    env.update(LEDGER_DB=db, LEDGER_HARNESS="pytest", PYTHONPATH=str(PKG_PARENT))
+    env.update(LEDGER_HARNESS="pytest", PYTHONPATH=str(PKG_PARENT), PATH=str(empty_path))
     created = subprocess.run(
-        [sys.executable, "-m", "ledger", "new", "--id", "it-a", "--type", "ticket", "--title", "A"],
-        cwd=PKG_PARENT, capture_output=True, text=True, env=env, check=False,
+        [interpreter, "-m", "ledger", "--db", db, "new", "--id", "it-a", "--type", "ticket", "--title", "A"],
+        cwd=tmp_path, capture_output=True, text=True, env=env, check=False,
     )
     assert created.returncode == 0, created.stderr
     stopped = subprocess.run(
-        [sys.executable, "-m", "ledger", "append", "--item", "it-a", "--kind", "item.stopped", "--payload", '{"point":"p","phase":"build"}'],
-        cwd=PKG_PARENT, capture_output=True, text=True, env=env, check=False,
+        [interpreter, "-m", "ledger", "--db", db, "append", "--item", "it-a", "--kind", "item.stopped", "--payload", '{"point":"module checkpoint","phase":"build"}'],
+        cwd=tmp_path, capture_output=True, text=True, env=env, check=False,
     )
     assert stopped.returncode == 0, stopped.stderr
     resumed = subprocess.run(
-        [sys.executable, "-m", "ledger", "resume"],
-        cwd=PKG_PARENT, capture_output=True, text=True, env=env, check=False,
+        [interpreter, "-m", "ledger", "--db", db, "resume", *(["--brief"] if brief else [])],
+        cwd=tmp_path, capture_output=True, text=True, env=env, check=False,
     )
     assert resumed.returncode == 0, resumed.stderr
-    assert "  resume: python3 -m ledger resume --item=it-a" in resumed.stdout
+    prefix = f"{shlex.quote(interpreter)} -m ledger --db {shlex.quote(db)}"
+    for label in ("resume", "card"):
+        [command] = _printed(resumed.stdout, label)
+        result = subprocess.run(
+            ["/bin/sh", "-c", command],
+            cwd=tmp_path, capture_output=True, text=True, env=env, check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert "it-a" in result.stdout, result.stdout
+        assert command.startswith(prefix + " "), command
+        if label == "card":
+            [card_resume] = [
+                line.removeprefix("Resume with: ")
+                for line in result.stdout.splitlines() if line.startswith("Resume with: ")
+            ]
+            continued = subprocess.run(
+                ["/bin/sh", "-c", card_resume],
+                cwd=tmp_path, capture_output=True, text=True, env=env, check=False,
+            )
+            assert continued.returncode == 0, continued.stderr
+            assert "module checkpoint" in continued.stdout, continued.stdout
+
+
+@pytest.mark.parametrize("interpreter", ["", "/missing python/runtime"])
+def test_module_program_never_falls_back_to_path(tmp_path, monkeypatch, interpreter) -> None:
+    db = _db(tmp_path)
+    seed(monkeypatch, db, "it-a")
+    _stop(monkeypatch, db, "it-a", "stop")
+    monkeypatch.delenv("LEDGER_PROG", raising=False)
+    monkeypatch.setattr(sys, "argv", [str(PKG_PARENT / "ledger" / "__main__.py")])
+    monkeypatch.setattr(sys, "executable", interpreter)
+    code, out, err = invoke(monkeypatch, ["--db", db, "resume"])
+    assert code == 0, err
+    prefix = f"{shlex.quote(os.path.abspath(interpreter))} -m ledger"
+    assert _printed(out, "resume") == [
+        f"{prefix} --db {shlex.quote(db)} resume --item=it-a"
+    ]
 
 
 def _make_card_bulky(db: str) -> None:

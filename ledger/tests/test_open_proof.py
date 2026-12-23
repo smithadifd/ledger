@@ -37,6 +37,7 @@ ITEM = "T-1"
 # enumerates them: the registry's writing verbs, plus ``doc add`` (``doc`` is
 # a read verb with one write action) and ``restore``.
 WRITE_ACTIONS = (
+    "abandon-item",
     "append",
     "append-many",
     "capture",
@@ -806,7 +807,12 @@ def _prepare(action: str, tmp_path: Path, monkeypatch) -> tuple[Path, list[str],
     """Set up ``action`` so it writes; return its database, its argv and its stdin."""
     db = _ledger_with(tmp_path / "ledger.db", ITEM)
     stdin = None
-    if action == "append":
+    if action == "abandon-item":
+        with open_ledger(db, create=False) as lg:
+            manage_item(lg, ITEM, idempotency_key="probe-manage")
+        argv = ["abandon-item", ITEM, "--declare-abandoned", "--declared-by", "probe-operator",
+                "--evidence", "probe"]
+    elif action == "append":
         argv = ["append", "--kind", "item.note", "--item", ITEM,
                 "--payload", json.dumps({"text": "probe note"})]
     elif action == "append-many":
