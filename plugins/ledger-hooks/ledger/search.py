@@ -112,9 +112,13 @@ side file. Just before the unlink the candidate is checked again: still
 no side file, and the same device, inode and size. Anything else (a
 ledger, a ledger backup, a file holding an ``events`` table, a symlink, a
 directory, a short or non-SQLite file, a stat, read or SQLite error, a
-side file, a change) is left byte for byte as it was, with one
-``search index cleanup skipped PATH: REASON`` line on stderr on every
-refresh until it is moved. A removal error is one line on stderr too.
+side file, a change) is left byte for byte as it was. However many files a
+refresh leaves, it prints one summary line on stderr,
+``search index cleanup skipped N files (A abandoned, L live or unknown),
+first PATH: REASON``, on every refresh until they are moved. An abandoned
+file is an index build that was cut off (``_is_abandoned_build``); anything
+that cannot be told is counted as live or unknown. The two are only
+counted: neither is removed. A removal error is one line on stderr too.
 None of these fails the refresh or loses the new index. A side file
 keeps a candidate because a WAL database's tables can sit in its
 ``-wal`` file alone: a ledger just created and still open reads as an
@@ -145,6 +149,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
+import time
 
 try:
     import fcntl
@@ -1348,6 +1353,41 @@ def _changed_before_unlink(path: Path, found: os.stat_result) -> str | None:
     return None
 
 
+# How long a build and its journal must have been untouched to be called
+# abandoned. A running build writes them all the time and takes seconds.
+_ABANDONED_AFTER_NS = 60 * 60 * 1_000_000_000
+
+
+def _is_abandoned_build(path: Path, found: os.stat_result) -> bool:
+    """Whether a file the cleanup keeps is an index build that was cut off.
+
+    Called only while the cleanup holds the exclusive index lock, so no
+    writer that takes the lock is running. A writer from a version before
+    the lock file, or one that could not lock, is told by age instead: the
+    file and its rollback journal must both have been untouched for
+    ``_ABANDONED_AFTER_NS``. The index writer never uses WAL, so a ``-wal``
+    or ``-shm`` file means some other database. Any doubt (no journal, a
+    side file that cannot be examined or is not regular, a time in the
+    future) answers false. Only ``lstat`` is used: opening and closing a
+    database another connection in this process holds would drop its locks.
+    The answer is for the summary line; it never permits a removal.
+    """
+    newest = found.st_mtime_ns
+    journal = False
+    for suffix in _SQLITE_SIDE_SUFFIXES:
+        try:
+            side = os.lstat(path.with_name(path.name + suffix))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return False
+        if suffix != "-journal" or not stat.S_ISREG(side.st_mode):
+            return False
+        journal = True
+        newest = max(newest, side.st_mtime_ns)
+    return journal and time.time_ns() - newest >= _ABANDONED_AFTER_NS
+
+
 def _one_stderr_line(line: str) -> None:
     print(" ".join(line.splitlines()), file=sys.stderr)
 
@@ -1375,9 +1415,13 @@ def _remove_stale_index_partials(index: Path, database: Path) -> None:
     positively identifies it as a disposable index temp and
     ``_changed_before_unlink`` finds it unchanged. A stat error, a file that
     is not regular, and every reason either returns leave the file as it
-    was and print one ``search index cleanup skipped PATH: REASON`` line on
-    stderr. A removal error is one line on stderr. Nothing here is raised.
+    was. All the files left are reported in one summary line on stderr: how
+    many, how many of them ``_is_abandoned_build`` calls abandoned, and the
+    first by name with its reason. A removal error is one line on stderr.
+    Nothing here is raised.
     """
+    skipped: list[tuple[Path, str]] = []
+    abandoned = 0
     fd = _open_index_lock(index)
     if fd is None:
         return
@@ -1396,7 +1440,7 @@ def _remove_stale_index_partials(index: Path, database: Path) -> None:
         except OSError:
             return
         ledger_identity = (ledger_file.st_dev, ledger_file.st_ino)
-        for name in names:
+        for name in sorted(names):
             if not _is_index_partial_name(name):
                 continue
             if name.startswith(database.name):
@@ -1405,10 +1449,10 @@ def _remove_stale_index_partials(index: Path, database: Path) -> None:
             try:
                 found = os.lstat(path)
             except OSError as exc:
-                _one_stderr_line(f"search index cleanup skipped {path}: cannot stat it: {exc}")
+                skipped.append((path, f"cannot stat it: {exc}"))
                 continue
             if not stat.S_ISREG(found.st_mode):
-                _one_stderr_line(f"search index cleanup skipped {path}: not a regular file")
+                skipped.append((path, "not a regular file"))
                 continue
             if (found.st_dev, found.st_ino) == ledger_identity:
                 continue
@@ -1416,12 +1460,20 @@ def _remove_stale_index_partials(index: Path, database: Path) -> None:
             if reason is None:
                 reason = _changed_before_unlink(path, found)
             if reason is not None:
-                _one_stderr_line(f"search index cleanup skipped {path}: {reason}")
+                skipped.append((path, reason))
+                abandoned += _is_abandoned_build(path, found)
                 continue
             try:
                 os.unlink(path)
             except OSError as exc:
                 _one_stderr_line(f"cannot remove leftover search index partial {path}: {exc}")
+        if skipped:
+            first, why = skipped[0]
+            _one_stderr_line(
+                f"search index cleanup skipped {len(skipped)} "
+                f"{'file' if len(skipped) == 1 else 'files'} ({abandoned} abandoned, "
+                f"{len(skipped) - abandoned} live or unknown), first {first}: {why}"
+            )
     finally:
         _close_quietly(fd)
 
