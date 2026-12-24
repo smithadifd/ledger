@@ -1142,7 +1142,10 @@ def test_a_search_reports_every_kept_partial_in_one_stderr_line(db, monkeypatch,
 
 
 def _wal_beside(path: Path) -> None:
-    Path(f"{path}-wal").write_bytes(b"")
+    wal = Path(f"{path}-wal")
+    wal.write_bytes(b"")
+    when = time.time_ns() - 2 * _HOUR_NS
+    os.utime(wal, ns=(when, when))
 
 
 def _fresh_file(path: Path) -> None:
