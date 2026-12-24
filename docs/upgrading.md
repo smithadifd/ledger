@@ -502,7 +502,9 @@ that fit yours. The [CHANGELOG](../CHANGELOG.md) entry has the detail.
   any other file of that name as it was and prints one `search index cleanup
   skipped PATH: REASON` line on stderr; the refresh still succeeds. A killed
   rebuild whose temp has a `-journal` file beside it is reported the same way,
-  not removed. A script that reads stderr must accept the line, and a file you
+  not removed. After 0.8.1 one line covers every file left: `search index
+  cleanup skipped N files (A abandoned, L live or unknown), first PATH: REASON`.
+  A script that reads stderr must accept the line, and a file you
   want gone (a backup you made to a name of that form, for example) is yours to
   delete. A refresh that runs while a writer from a version before 0.6.0 is
   mid-build can remove that writer's temp, because that writer takes no lock:

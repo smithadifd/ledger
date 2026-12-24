@@ -520,7 +520,9 @@ an empty file, or a SQLite file whose tables are all ones the index writer
 creates, with no SQLite side file beside it. Everything else with that name
 (a ledger, a ledger backup, a file holding an `events` table, a symlink, a
 directory, a short or non-SQLite file) is left byte for byte as it was,
-with one stderr line on each refresh naming it and the reason. A held lock
+with one stderr line on each refresh for all of them together: how many,
+how many are abandoned builds and how many live or unknown, and the first
+with its reason. A held lock
 or a lock file that is a symlink or cannot be opened leaves every file in
 place, and a removal error is one line on stderr; neither fails the
 refresh. A writer from a version before the lock file takes no lock, so a

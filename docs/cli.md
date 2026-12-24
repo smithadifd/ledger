@@ -1098,9 +1098,12 @@ writer creates, and that is still the same file with the same size just
 before the unlink. Anything else with that name, such as a copy made by
 `ledger backup --to`, another ledger, a file holding an `events` table or a
 view, a symlink, a directory, or a short, non-SQLite or unreadable file, is
-left byte for byte as it was, and every refresh prints one
-`search index cleanup skipped PATH: REASON` line on stderr for it until it
-is moved; the refresh still succeeds. A held lock, a lock file that is a
+left byte for byte as it was. A refresh that leaves any prints one line on
+stderr for all of them, `search index cleanup skipped N files (A abandoned, L
+live or unknown), first PATH: REASON` (`1 file` for one), until they are
+moved; the refresh still succeeds. A file is counted as abandoned when only a
+`-journal` is beside it and neither has been written for an hour; every other
+one, and any that cannot be told, is live or unknown. A held lock, a lock file that is a
 symlink or cannot be opened, a name that only contains the pattern, or a
 leftover of another file leaves every file in place and prints nothing. A
 removal error is one line on stderr and does not fail the refresh or lose
@@ -1109,8 +1112,8 @@ candidate that is the database's own file (same device and inode, so a hard
 link too) or whose name begins with the database's file name is skipped,
 even when the `--db` file is itself named like a partial, and one that
 cannot be compared with it is left in place. A killed rebuild whose temp has
-a `-journal` beside it is reported, not removed; check it and remove both by
-hand. A writer from a version before the lock file takes no lock, so a
+a `-journal` beside it is counted in that line, not removed, even when it is
+counted as abandoned. A writer from a version before the lock file takes no lock, so a
 refresh during an upgrade can remove that writer's temp.
 
 **`search-miss --query Q --expected EVENT_OR_ITEM [--note T]`** Log a search

@@ -1107,6 +1107,103 @@ def test_a_file_that_is_not_an_index_temp_is_kept_with_one_line(db, monkeypatch,
     assert search_mod.index_status(db)["status"] == "current"
 
 
+_HOUR_NS = 60 * 60 * 1_000_000_000
+
+
+def _cut_off_build(directory: Path, middle: str, age_ns: int = 2 * _HOUR_NS) -> Path:
+    """What a rebuild killed mid-transaction leaves: its temp and a journal."""
+    path = _stale_index_partial(directory, middle)
+    journal = Path(f"{path}-journal")
+    journal.write_bytes(b"rollback journal")
+    when = time.time_ns() - age_ns
+    for each in (path, journal):
+        os.utime(each, ns=(when, when))
+    return path
+
+
+@pytest.mark.parametrize("argv", [("search", "ibis"), ("--json", "search", "ibis")],
+                         ids=["text", "json"])
+def test_a_search_reports_every_kept_partial_in_one_stderr_line(db, monkeypatch, argv):
+    _refresh_by_append(db, monkeypatch, "k-noise-1")
+    kept = [_cut_off_build(db.parent, f"cut{n}") for n in range(5)]
+    kept.append(_cut_off_build(db.parent, "running", age_ns=0))
+    files = [each for path in kept for each in (path, Path(f"{path}-journal"))]
+    before = {path: path.read_bytes() for path in files}
+    code, out, err = invoke(monkeypatch, ["--db", str(db), *argv])
+    assert code == EXIT_OK, err
+    assert err.splitlines() == [
+        "search index cleanup skipped 6 files (5 abandoned, 1 live or unknown), "
+        f"first {kept[0]}: {kept[0].name}-journal is beside it, "
+        "so a connection is open or was cut off"
+    ], err
+    assert "T-feed" in out
+    assert "cleanup" not in out and ".partial" not in out, out
+    assert {path: path.read_bytes() for path in files} == before
+
+
+def _wal_beside(path: Path) -> None:
+    Path(f"{path}-wal").write_bytes(b"")
+
+
+def _fresh_file(path: Path) -> None:
+    os.utime(path)
+
+
+def _fresh_journal(path: Path) -> None:
+    os.utime(f"{path}-journal")
+
+
+def _future_journal(path: Path) -> None:
+    later = time.time_ns() + 2 * _HOUR_NS
+    os.utime(f"{path}-journal", ns=(later, later))
+
+
+def _no_journal(path: Path) -> None:
+    Path(f"{path}-journal").unlink()
+
+
+def _journal_is_a_link(path: Path) -> None:
+    journal = Path(f"{path}-journal")
+    journal.unlink()
+    journal.symlink_to(path)
+    when = time.time_ns() - 2 * _HOUR_NS
+    os.utime(journal, ns=(when, when), follow_symlinks=False)
+
+
+@pytest.mark.parametrize("doubt", [
+    _wal_beside, _fresh_file, _fresh_journal, _future_journal, _no_journal, _journal_is_a_link,
+])
+def test_a_build_in_any_doubt_is_not_called_abandoned(tmp_path, doubt):
+    path = _cut_off_build(tmp_path, "doubt")
+    assert search_mod._is_abandoned_build(path, os.lstat(path))
+    doubt(path)
+    assert not search_mod._is_abandoned_build(path, os.lstat(path))
+
+
+def test_a_build_with_a_side_file_it_cannot_examine_is_not_called_abandoned(
+    tmp_path, monkeypatch
+):
+    path = _cut_off_build(tmp_path, "nostat")
+    found = os.lstat(path)
+    real_lstat = os.lstat
+
+    def boom(target, *args, **kwargs):
+        if os.fspath(target).endswith("-wal"):
+            raise OSError(errno.EACCES, "Permission denied")
+        return real_lstat(target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", boom)
+    assert not search_mod._is_abandoned_build(path, found)
+
+
+def test_a_build_is_abandoned_only_after_an_hour_untouched(tmp_path):
+    minute = _HOUR_NS // 60
+    young = _cut_off_build(tmp_path, "young", age_ns=_HOUR_NS - minute)
+    old = _cut_off_build(tmp_path, "old", age_ns=_HOUR_NS + minute)
+    assert not search_mod._is_abandoned_build(young, os.lstat(young))
+    assert search_mod._is_abandoned_build(old, os.lstat(old))
+
+
 def test_a_symlink_or_directory_named_like_a_partial_is_kept_with_one_line(db, monkeypatch):
     target = _stale_index_partial(db.parent.parent, "target")
     planted = target.read_bytes()
@@ -1119,10 +1216,10 @@ def test_a_symlink_or_directory_named_like_a_partial_is_kept_with_one_line(db, m
     assert link.is_symlink()
     assert named_dir.is_dir()
     assert target.read_bytes() == planted
-    for path in (link, named_dir):
-        lines = _skip_lines(err, path)
-        assert len(lines) == 1, err
-        assert lines[0].endswith(": not a regular file"), lines
+    assert err.splitlines() == [
+        "search index cleanup skipped 2 files (0 abandoned, 2 live or unknown), "
+        f"first {named_dir}: not a regular file"
+    ], err
 
 
 def test_a_candidate_that_cannot_be_stat_ed_is_kept_with_one_line(db, monkeypatch):
