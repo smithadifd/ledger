@@ -449,7 +449,8 @@ def test_an_nfc_id_with_letters_beyond_ascii_binds(db, monkeypatch) -> None:
 
 # --- the rule itself ----------------------------------------------------------
 
-# The design's Unicode 16.0 Default_Ignorable_Code_Point list.
+# The design's Default_Ignorable_Code_Point list, the same in Unicode 16.0.0
+# and 17.0.0.
 DESIGN_TABLE = (
     (0x00AD, 0x00AD), (0x034F, 0x034F), (0x061C, 0x061C), (0x115F, 0x1160),
     (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E),
@@ -473,8 +474,32 @@ def table_code_points() -> list[int]:
 def test_unicode_table_versions_name_this_interpreter_s_database() -> None:
     # A new database is read against the three tables before it is added
     # here (the update rule above WHITE_SPACE_CODE_POINTS in ledger/schema.py).
-    assert UNICODE_TABLE_VERSIONS == ("14.0.0", "15.0.0", "15.1.0", "16.0.0")
+    assert UNICODE_TABLE_VERSIONS == ("14.0.0", "15.0.0", "15.1.0", "16.0.0", "17.0.0")
     assert unicodedata.unidata_version in UNICODE_TABLE_VERSIONS
+
+
+# For each listed version, a visible character that version was the first to
+# assign (UnicodeData.txt): U+061D ARABIC END OF TEXT MARK, U+1E4D0 NAG
+# MUNDARI LETTER O, U+2FFC IDEOGRAPHIC DESCRIPTION CHARACTER SURROUND FROM
+# RIGHT, U+1C89 CYRILLIC CAPITAL LETTER TJE and U+20C1 SAUDI RIYAL SIGN.
+FIRST_ASSIGNED = {"14.0.0": 0x061D, "15.0.0": 0x1E4D0, "15.1.0": 0x2FFC,
+                  "16.0.0": 0x1C89, "17.0.0": 0x20C1}
+
+
+def test_unicode_table_versions_each_decide_the_characters_they_added() -> None:
+    assert set(UNICODE_TABLE_VERSIONS) == set(FIRST_ASSIGNED)
+    # The newest listed version whose character this database holds is the
+    # version it reports, so the list has no gap at this interpreter.
+    held = [version for version in UNICODE_TABLE_VERSIONS
+            if unicodedata.category(chr(FIRST_ASSIGNED[version])) != "Cn"]
+    assert held[-1] == unicodedata.unidata_version
+    # A version's character passes from that version on; before it, the code
+    # point is unassigned and refused.
+    for version in UNICODE_TABLE_VERSIONS:
+        code = FIRST_ASSIGNED[version]
+        expected = None if version in held else ("an unassigned character", f"U+{code:04X}")
+        for question in (False, True):
+            assert display_text_problem(f"a{chr(code)}b", question=question) == expected
 
 
 def test_unicode_table_default_ignorable_is_pinned() -> None:
@@ -502,13 +527,13 @@ def test_every_table_code_point_is_refused_in_every_field(question) -> None:
 
 
 # PropList.txt White_Space, the same 25 code points from Unicode 6.3.0 to
-# 16.0.0: U+0009..U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000..U+200A,
+# 17.0.0: U+0009..U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000..U+200A,
 # U+2028, U+2029, U+202F, U+205F, U+3000.
 PROPLIST_WHITE_SPACE = (
     set(range(0x0009, 0x000E)) | {0x0020, 0x0085, 0x00A0, 0x1680}
     | set(range(0x2000, 0x200B)) | {0x2028, 0x2029, 0x202F, 0x205F, 0x3000}
 )
-# The blank table's first source: names in UnicodeData.txt (16.0.0) that
+# The blank table's first source: names in UnicodeData.txt (17.0.0) that
 # hold the word BLANK or FILLER. The pinned blanks, and the ones whose glyph
 # is a visible mark, which the table leaves out.
 NAMED_BLANKS = {0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0, 0x13441, 0x13442, 0x16FE4}

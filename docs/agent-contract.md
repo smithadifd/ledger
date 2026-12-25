@@ -161,7 +161,7 @@ The White_Space and blank lists are written out in `ledger/schema.py`
 (`WHITE_SPACE_CODE_POINTS` and `BLANK_CODE_POINTS`, beside
 `DEFAULT_IGNORABLE_RANGES`) instead of being read from the interpreter's
 Unicode database, so every supported Python decides those characters the
-same way. Their source is the Unicode Character Database, version 16.0.0:
+same way. Their source is the Unicode Character Database, version 17.0.0:
 White_Space is the property in PropList.txt (the same 25 code points since
 Unicode 6.3.0). The blanks come from two sources: the characters whose
 name in UnicodeData.txt holds the word BLANK or FILLER, less those drawn as

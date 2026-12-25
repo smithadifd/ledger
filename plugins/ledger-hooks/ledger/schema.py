@@ -1075,10 +1075,11 @@ _DISPLAYED_TEXT: dict[str, tuple[tuple[str, bool], ...]] = {
 # The displayed text rule reads three Unicode tables written out below, because
 # Python's unicodedata has none of their properties: WHITE_SPACE_CODE_POINTS,
 # BLANK_CODE_POINTS and DEFAULT_IGNORABLE_RANGES. Each holds the Unicode
-# 16.0.0 data, and the rule reads it the same way on every interpreter whose
-# database UNICODE_TABLE_VERSIONS names (Python 3.11 carries 14.0.0, 3.12
-# 15.0.0, 3.13 15.1.0 and 3.14 16.0.0): a code point a table holds is decided
-# by the table, never by that interpreter's own database.
+# 17.0.0 data, which for all three is also the 16.0.0 data, and the rule reads
+# it the same way on every interpreter whose database UNICODE_TABLE_VERSIONS
+# names (Python 3.11 carries 14.0.0, 3.12 15.0.0, 3.13 15.1.0, 3.14 16.0.0 and
+# 3.15 17.0.0): a code point a table holds is decided by the table, never by
+# that interpreter's own database.
 #
 # Update rule: test_ask_display_text_rule.py fails on an interpreter whose
 # unicodedata.unidata_version is not in UNICODE_TABLE_VERSIONS. On a Unicode
@@ -1092,10 +1093,10 @@ _DISPLAYED_TEXT: dict[str, tuple[tuple[str, bool], ...]] = {
 # drawing probe; the test prints every BLANK or FILLER name it does not know).
 # Update a table, the literal copy the test pins it to, and the version list
 # together.
-UNICODE_TABLE_VERSIONS = ("14.0.0", "15.0.0", "15.1.0", "16.0.0")
+UNICODE_TABLE_VERSIONS = ("14.0.0", "15.0.0", "15.1.0", "16.0.0", "17.0.0")
 
 # Unicode White_Space (PropList.txt): the 25 code points the property names,
-# the same in every version from 6.3.0 (which took U+180E out) to 16.0.0.
+# the same in every version from 6.3.0 (which took U+180E out) to 17.0.0.
 # str.isspace() is another set (it adds U+001C-U+001F), so the set is written
 # out, and every interpreter decides these code points from this table, never
 # from its own database. Displayed text holds none of them but U+0020 (and a
@@ -1132,6 +1133,9 @@ WHITE_SPACE_CODE_POINTS = frozenset({
 # count the inked pixels; draw each allowed combining mark on a base letter
 # and compare with the letter alone. Every code point that leaves no ink,
 # other than U+0020 and U+000A, goes into this table and the test's copy.
+# The 17.0.0 run (macOS 27.2) found none, but the installed fonts cover only
+# 11 of the 4,803 characters 17.0.0 adds; the others draw as the missing-glyph
+# box, so run the probe again once a system font covers them.
 BLANK_CODE_POINTS = frozenset({
     0x115F, 0x1160, 0x2800, 0x3164, 0xFFA0, 0xFFFC, 0x13441, 0x13442, 0x16FE4,
     0x1D159,
@@ -1140,7 +1144,7 @@ BLANK_CODE_POINTS = frozenset({
 # Unicode Default_Ignorable_Code_Point (DerivedCoreProperties.txt) as
 # inclusive ranges: code points a renderer may draw as nothing, so text that
 # holds one looks the same as text without it. It is the same list in
-# Unicode 14.0.0 to 16.0.0.
+# Unicode 14.0.0 to 17.0.0.
 DEFAULT_IGNORABLE_RANGES: tuple[tuple[int, int], ...] = (
     (0x00AD, 0x00AD),
     (0x034F, 0x034F),
