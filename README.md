@@ -59,7 +59,8 @@ None of this is new. [Built on](#built-on) says where the ideas came from.
 ## What this is
 
 One SQLite file and one command. `ledger` has verbs that create
-items, append notes, record questions, elections and decision records, claim
+items, append notes, attach documents by their sha256 (a review receipt, a
+brief, a packet), record questions, elections and decision records, claim
 items with leases, render cards, search, export, back up and restore. It is
 written against the Python standard library (3.11 or newer) with no runtime
 dependencies, and it runs from a clone as `python3 -m ledger` or installs
@@ -488,12 +489,12 @@ The ledger keeps a small number of promises. Each has a longer explanation in
 **One ledger per system, and the system claim.** A *system* is one body of
 work whose data must never mix with another's: say, a personal setup and an
 employer's. Each system has its own database file, and the file itself
-records which system it belongs to, as a `ledger.system` claim event. A
-database carries exactly one claim, and a claim for another system is
-refused. Because the claim lives inside the file, a symlink or a second
-spelling of the path still finds it. `verify --system NAME` fails unless the
-database is claimed for `NAME`, and `restore --system NAME` refuses an export
-that another system claimed.
+records which system it belongs to, as a `ledger.system` claim event, which
+`ledger claim-system NAME` writes. A database carries exactly one claim, and a
+claim for another system is refused. Because the claim lives inside the file,
+a symlink or a second spelling of the path still finds it.
+`verify --system NAME` fails unless the database is claimed for `NAME`, and
+`restore --system NAME` refuses an export that another system claimed.
 
 **Events only.** The `events` table is append-only: SQLite triggers refuse
 `UPDATE` and `DELETE`. Every event names its kind, carries a payload checked
@@ -852,13 +853,6 @@ one, and an export from any version restores into the current one.
 
 In motion, in rough order:
 
-- **Documents as records.** A content-addressed `doc.attached` kind with
-  `doc add`, `doc show` and `doc verify`, so review receipts, briefs and
-  packets live beside the item by hash. `context` already reserves a "Linked
-  documents" section for them.
-- **Claiming from the CLI.** A setup verb that claims a database for its
-  system, which today is a library call or a side effect of
-  `restore --system`.
 - **Intake that writes specs.** Adapters that read a ticket from a tracker
   and write it as an `item.spec` version, so `spec diff` shows what changed
   under a claim.
