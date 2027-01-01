@@ -174,9 +174,10 @@ places (`ledger/paths.py`, `ledger/store.py`):
   share one transaction, so an interrupted claim leaves the database
   unclaimed.
 
-Writing the claim is a setup step, not an everyday verb: `restore --system
-NAME` claims an unclaimed export as it replays it, and an installer claims a
-new database with the library call `ledger.claim_database(path, "NAME")` (keyword-only `actor`, `harness`, `model` and `session`, default `None`).
+Writing the claim is a setup step: `ledger claim-system NAME` claims an
+unclaimed database, `restore --system NAME` claims an unclaimed export as it
+replays it, and a library caller has `ledger.claim_database(path, "NAME")`
+(keyword-only `actor`, `harness`, `model` and `session`, default `None`).
 `ledger.system` is a reserved kind, so `append` cannot write it. Checking the
 claim is a CLI step: `verify --system NAME` exits 3 on an unclaimed database
 (`system-unclaimed:NAME`) and on another system's (`shared_database`).
@@ -204,7 +205,7 @@ every other path:
 | Field | Only writer |
 |-------|-------------|
 | an item's spec (`item.spec`) | `spec set`, which appends version N+1 only when the content hash changes |
-| the system claim (`ledger.system`) | `restore --system`, or the library's `claim_database` |
+| the system claim (`ledger.system`) | `claim-system`, `restore --system`, or the library's `claim_database` |
 | close and PR link of a loop-managed item | the in-process loop writer (`ledger.loop`); see [embedding.md](embedding.md) |
 | notes that start with `work:` or `loop:` | the loop writer; these prefixes are reserved |
 | an event on a channel that starts with `hook:` (`hook:prompt`, `hook:picker`) | `capture`, run by the harness's hooks |
